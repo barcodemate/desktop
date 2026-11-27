@@ -1,0 +1,521 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { parseTable } from "../core/batch";
+import { catalog } from "../core/model";
+import {
+  DPIS, DesignError, LIMITS, fitBarcode, fill, labelCount, labelDocument, move, newElement, newId, newLabel, renderLabel, resize, snapLines, tableFrom, validateLabel,
+  type BarcodeElement, type Dpi, type Element, type Handle, type Issue, type Kind, type Label, type Rotation, type ShapeElement, type TextElement,
+} from "./core";
+import { designText, type DesignKey } from "./i18n";
+
+const STORE = "barcodemate.design.v1";
+const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+const SIZES: [number, number][] = [[40, 30], [50, 30], [60, 40], [70, 50], [100, 50], [100, 100], [100, 150]];
+const COMMON = ["code128", "qrcode", "ean13", "upca", "datamatrix", "code39", "ean8", "itf14", "gs1-128", "pdf417"];
+
+function load(): Label {
+  try {
+    const saved = localStorage.getItem(STORE);
+    if (saved) return validateLabel(JSON.parse(saved));
+  } catch {
+    // Anything unreadable is left in storage untouched until the next change replaces it.
+  }
+  return newLabel();
+}
+const download = (name: string, blob: Blob) => {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+};
+const fileName = (label: Label) => (label.name.trim().replace(/[\\/:*?"<>|]+/g, "-") || "label").slice(0, 60);
+
+/** A picture small enough to keep in the layout: at most 1000 pixels on its long side. */
+async function readPicture(file: File): Promise<{ src: string; ratio: number }> {
+  if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) throw new DesignError("imageType");
+  const bitmap = await createImageBitmap(file).catch(() => { throw new DesignError("imageType"); });
+  const scale = Math.min(1, 1000 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  // Photographs keep to JPEG; anything that may be transparent stays PNG.
+  let src = canvas.toDataURL(file.type === "image/jpeg" ? "image/jpeg" : "image/png", 0.9);
+  if (src.length > LIMITS.image) src = canvas.toDataURL("image/jpeg", 0.8);
+  if (src.length > LIMITS.image) throw new DesignError("imageTooLarge");
+  return { src, ratio: canvas.width / canvas.height };
+}
+
+export function Designer({ language }: { language: string }) {
+  const t = (key: DesignKey, detail = "") => designText(language, key, detail);
+  const [label, setLabel] = useState<Label>(load);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [row, setRow] = useState(0);
+  const [notice, setNotice] = useState("");
+  const [stored, setStored] = useState(false);
+  const [guides, setGuides] = useState<{ x?: number; y?: number }>({});
+  const [table, setTable] = useState("");
+  const [room, setRoom] = useState(600);
+  const [history, setHistory] = useState({ undo: 0, redo: 0 });
+  const undo = useRef<Label[]>([]), redo = useRef<Label[]>([]);
+  const stage = useRef<HTMLDivElement>(null), backup = useRef<HTMLInputElement>(null), picture = useRef<HTMLInputElement>(null);
+  const replacing = useRef<string | null>(null);
+  const drag = useRef<{ id: string; handle: Handle | null; x: number; y: number; box: Element; lines: { x: number[]; y: number[] }; moved: boolean } | null>(null);
+
+  const remember = () => {
+    undo.current = [...undo.current.slice(-49), label];
+    redo.current = [];
+    setHistory({ undo: undo.current.length, redo: 0 });
+  };
+  const change = (next: Label) => {
+    remember();
+    setLabel(next);
+    setNotice("");
+  };
+  const step = (from: React.RefObject<Label[]>, to: React.RefObject<Label[]>) => {
+    const previous = from.current.pop();
+    if (!previous) return;
+    to.current.push(label);
+    setLabel(previous);
+    setHistory({ undo: undo.current.length, redo: redo.current.length });
+    if (selected && !previous.elements.some((element) => element.id === selected)) setSelected(null);
+  };
+  const explain = (error: unknown) =>
+    setNotice(error instanceof DesignError ? t(error.code) : error instanceof Error ? error.message : String(error));
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORE, JSON.stringify(label));
+      setStored(true);
+    } catch {
+      setStored(false);
+      setNotice(designText(language, "storageFull"));
+    }
+  }, [label, language]);
+  useEffect(() => {
+    const node = stage.current;
+    if (!node) return;
+    const measure = () => setRoom(node.clientWidth);
+    measure();
+    const watcher = new ResizeObserver(measure);
+    watcher.observe(node);
+    return () => watcher.disconnect();
+  }, []);
+
+  const shown = Math.min(row, labelCount(label) - 1);
+  const view = useMemo(() => renderLabel(label, shown), [label, shown]);
+  /** Screen pixels per millimetre: as large as the stage allows, within reason. */
+  const scale = Math.max(1.5, Math.min((room - (room < 420 ? 28 : 48)) / label.width, 460 / label.height, 14));
+  const current = label.elements.find((element) => element.id === selected) ?? null;
+  const issueFor = (id: string) => view.issues.find((issue) => issue.id === id);
+  const describe = (element: Element, index: number) => {
+    const content = element.kind === "barcode" ? element.data : element.kind === "text" ? element.text.split("\n")[0] : "";
+    return `${t(element.kind)} ${index + 1}${content ? `: ${content.slice(0, 40)}` : ""}`;
+  };
+  const message = (issue: Issue) => t(issue.code, issue.detail);
+
+  const update = (id: string, part: Partial<Element>, record = true) => {
+    const next = { ...label, elements: label.elements.map((element) => (element.id === id ? ({ ...element, ...part } as Element) : element)) };
+    if (record) change(next);
+    else setLabel(next);
+  };
+  const add = (kind: Kind, image?: { src: string; ratio: number }) => {
+    if (label.elements.length >= LIMITS.elements) return explain(new DesignError("tooManyElements"));
+    let element = newElement(label, kind, image?.src);
+    if (image) {
+      const w = Math.min(label.width * 0.4, label.height * 0.6 * image.ratio);
+      element = { ...element, w: Math.round(w * 2) / 2, h: Math.round((w / image.ratio) * 2) / 2 };
+      element.x = Math.round((label.width - element.w)) / 2;
+      element.y = Math.round((label.height - element.h)) / 2;
+    }
+    change({ ...label, elements: [...label.elements, element] });
+    setSelected(element.id);
+  };
+  const remove = (id: string) => {
+    change({ ...label, elements: label.elements.filter((element) => element.id !== id) });
+    setSelected(null);
+  };
+  const duplicate = (element: Element) => {
+    if (label.elements.length >= LIMITS.elements) return explain(new DesignError("tooManyElements"));
+    const copy = { ...element, id: newId(label.elements.map((other) => other.id)), x: element.x + 2, y: element.y + 2 };
+    change({ ...label, elements: [...label.elements, copy] });
+    setSelected(copy.id);
+  };
+  const reorder = (id: string, by: 1 | -1) => {
+    const from = label.elements.findIndex((element) => element.id === id), to = from + by;
+    if (to < 0 || to >= label.elements.length) return;
+    const elements = [...label.elements];
+    [elements[from], elements[to]] = [elements[to], elements[from]];
+    change({ ...label, elements });
+  };
+
+  const begin = (event: React.PointerEvent, element: Element, handle: Handle | null) => {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    setSelected(element.id);
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    drag.current = { id: element.id, handle, x: event.clientX, y: event.clientY, box: element, lines: snapLines(label, element.id), moved: false };
+  };
+  const during = (event: React.PointerEvent) => {
+    const active = drag.current;
+    if (!active) return;
+    const dx = (event.clientX - active.x) / scale, dy = (event.clientY - active.y) / scale;
+    // A click that wobbles by a pixel or two is a selection, not a move.
+    if (!active.moved && Math.hypot(event.clientX - active.x, event.clientY - active.y) < 3) return;
+    if (!active.moved) {
+      active.moved = true;
+      remember();
+    }
+    const lines = event.altKey ? null : active.lines, reach = 6 / scale;
+    const next = active.handle ? resize(active.box, active.handle, dx, dy, lines, reach) : move(active.box, dx, dy, lines, reach);
+    setGuides(next.guides);
+    update(active.id, { x: next.x, y: next.y, w: next.w, h: next.h }, false);
+  };
+  const end = () => {
+    drag.current = null;
+    setGuides({});
+  };
+  const keys = (event: React.KeyboardEvent, element: Element) => {
+    const distance = event.altKey ? 0.1 : event.shiftKey ? 5 : 0.5;
+    const by: Record<string, [number, number]> = { ArrowLeft: [-distance, 0], ArrowRight: [distance, 0], ArrowUp: [0, -distance], ArrowDown: [0, distance] };
+    if (by[event.key]) {
+      event.preventDefault();
+      update(element.id, { x: Math.round((element.x + by[event.key][0]) * 10) / 10, y: Math.round((element.y + by[event.key][1]) * 10) / 10 });
+    } else if (event.key === "Delete" || event.key === "Backspace") {
+      event.preventDefault();
+      remove(element.id);
+    } else if (event.key === "Escape") setSelected(null);
+    else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "d") {
+      event.preventDefault();
+      duplicate(element);
+    }
+  };
+  const shortcuts = (event: React.KeyboardEvent) => {
+    if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "z") return;
+    // Inside a field the browser's own undo of the typing comes first.
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test((event.target as HTMLElement).tagName)) return;
+    event.preventDefault();
+    if (event.shiftKey) step(redo, undo);
+    else step(undo, redo);
+  };
+
+  const number = (value: number, onChange: (next: number) => void, low: number, high: number, stepBy = 0.5) => (
+    <input type="number" inputMode="decimal" value={value} min={low} max={high} step={stepBy}
+      onChange={(event) => {
+        const next = Number(event.target.value);
+        if (event.target.value !== "" && Number.isFinite(next) && next >= low && next <= high) onChange(next);
+      }} />
+  );
+  const insertColumn = (column: string) => {
+    if (!current) return;
+    if (current.kind === "text") update(current.id, { text: `${current.text}{${column}}` });
+    else if (current.kind === "barcode") update(current.id, { data: `{${column}}` });
+  };
+
+  const svgFile = () => download(`${fileName(label)}.svg`, new Blob([view.svg], { type: "image/svg+xml" }));
+  const pngFile = async () => {
+    try {
+      const url = URL.createObjectURL(new Blob([view.svg], { type: "image/svg+xml" }));
+      const image = new Image();
+      await new Promise<void>((resolve, reject) => {
+        image.onload = () => resolve();
+        image.onerror = () => reject(Error("PNG"));
+        image.src = url;
+      });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round((label.width / 25.4) * label.dpi);
+      canvas.height = Math.round((label.height / 25.4) * label.dpi);
+      const context = canvas.getContext("2d")!;
+      context.imageSmoothingEnabled = false;
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (blob) download(`${fileName(label)}.png`, blob);
+    } catch (error) {
+      explain(error);
+    }
+  };
+  const print = () => {
+    const frame = document.createElement("iframe");
+    frame.setAttribute("aria-hidden", "true");
+    frame.dataset.designPrint = "";
+    frame.style.cssText = "position:fixed;width:0;height:0;border:0;visibility:hidden";
+    frame.srcdoc = labelDocument(label);
+    frame.onload = () => {
+      frame.contentWindow!.focus();
+      frame.contentWindow!.print();
+      setTimeout(() => frame.remove(), 60000);
+    };
+    document.body.append(frame);
+  };
+
+  const size = SIZES.findIndex(([w, h]) => w === label.width && h === label.height);
+  const types = [...COMMON.map((id) => catalog.find((type) => type.id === id)!).filter(Boolean), ...catalog.filter((type) => !COMMON.includes(type.id))];
+  const fittedModule = (element: BarcodeElement) => {
+    try {
+      const turned = element.rotation === 90 || element.rotation === 270;
+      const drawn = fitBarcode(element, fill(element.data, label, shown), label.dpi, turned ? element.h : element.w, turned ? element.w : element.h);
+      return drawn === "tooSmall" ? "—" : `${drawn.module.toFixed(3)} mm`;
+    } catch {
+      return "—";
+    }
+  };
+
+  return (
+    <div className="hm-root ds-root" onKeyDown={shortcuts}>
+      <div className="hm-heading">
+        <div>
+          <h1>{t("title")}</h1>
+          <p>{t("description")}</p>
+        </div>
+        <div className="hm-actions">
+          <span className="hm-autosave">{stored ? t("saved") : ""}</span>
+          <button disabled={!history.undo} onClick={() => step(undo, redo)} data-testid="design-undo">{t("undo")}</button>
+          <button disabled={!history.redo} onClick={() => step(redo, undo)} data-testid="design-redo">{t("redo")}</button>
+          <details className="hm-backup">
+            <summary>{t("backup")}</summary>
+            <div className="hm-backup-options">
+              <button onClick={() => download(`${fileName(label)}.json`, new Blob([JSON.stringify(validateLabel(label), null, 2)], { type: "application/json" }))}>{t("saveFile")}</button>
+              <button onClick={() => backup.current?.click()}>{t("openFile")}</button>
+              <button onClick={() => { change(newLabel()); setSelected(null); setRow(0); }}>{t("startOver")}</button>
+            </div>
+          </details>
+        </div>
+      </div>
+      <p className="hm-hint ds-experimental">{t("experimental")}</p>
+      <input hidden type="file" ref={backup} accept=".json,application/json" data-testid="design-backup"
+        onChange={async (event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (!file) return;
+          try {
+            change(validateLabel(JSON.parse(await file.text())));
+            setSelected(null);
+            setRow(0);
+          } catch (error) {
+            explain(error instanceof DesignError ? error : new DesignError("invalid"));
+          }
+        }} />
+      <input hidden type="file" ref={picture} accept="image/png,image/jpeg,image/gif,image/webp" data-testid="design-picture"
+        onChange={async (event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (!file) return;
+          try {
+            const image = await readPicture(file);
+            if (replacing.current) update(replacing.current, { src: image.src });
+            else add("image", image);
+          } catch (error) {
+            explain(error);
+          } finally {
+            replacing.current = null;
+          }
+        }} />
+      {notice && <p className="hm-status ds-notice" role="alert">{notice}</p>}
+
+      <div className="ds-grid">
+        <section className="hm-panel ds-stage-panel" aria-label={t("stage")}>
+          <div className="ds-toolbar" role="toolbar" aria-label={t("add")}>
+            <span>{t("add")}</span>
+            {(["barcode", "text", "image", "rect", "line"] as Kind[]).map((kind) => (
+              <button key={kind} data-add={kind} onClick={() => (kind === "image" ? picture.current?.click() : add(kind))}>{t(kind)}</button>
+            ))}
+          </div>
+          {/* Positions are measured from the left whatever the page's direction. */}
+          <div className="ds-stage" ref={stage} dir="ltr" onPointerDown={() => setSelected(null)}>
+            <div className="ds-label" data-testid="design-label" style={{ width: label.width * scale, height: label.height * scale }}>
+              <div className="ds-art" dangerouslySetInnerHTML={{ __html: view.svg.replace(/width="[\d.]+mm" height="[\d.]+mm"/, 'width="100%" height="100%"') }} />
+              {label.elements.map((element, index) => (
+                <div key={element.id} className="ds-box" role="button" tabIndex={0}
+                  data-element={element.id} data-kind={element.kind}
+                  data-selected={element.id === selected} data-issue={issueFor(element.id)?.code}
+                  aria-label={describe(element, index)} aria-pressed={element.id === selected}
+                  style={{ left: element.x * scale, top: element.y * scale, width: element.w * scale, height: element.h * scale }}
+                  onPointerDown={(event) => begin(event, element, null)} onPointerMove={during} onPointerUp={end} onPointerCancel={end}
+                  onFocus={() => setSelected(element.id)} onKeyDown={(event) => keys(event, element)}>
+                  {element.id === selected && HANDLES.filter((handle) => element.kind !== "line" || handle === "e" || handle === "w" || element.rotation % 180 !== 0).map((handle) => (
+                    <span key={handle} className="ds-handle" data-handle={handle}
+                      onPointerDown={(event) => begin(event, element, handle)} onPointerMove={during} onPointerUp={end} onPointerCancel={end} />
+                  ))}
+                </div>
+              ))}
+              {guides.x !== undefined && <i className="ds-guide ds-guide-x" style={{ left: guides.x * scale }} />}
+              {guides.y !== undefined && <i className="ds-guide ds-guide-y" style={{ top: guides.y * scale }} />}
+            </div>
+          </div>
+          {label.rows.length > 0 && (
+            <div className="ds-rows">
+              <button aria-label={t("previous")} disabled={shown === 0} onClick={() => setRow(shown - 1)}>‹</button>
+              <span data-testid="design-row">{t("previewRow")} {shown + 1} {t("of")} {label.rows.length}</span>
+              <button aria-label={t("next")} disabled={shown >= label.rows.length - 1} onClick={() => setRow(shown + 1)}>›</button>
+            </div>
+          )}
+          <p className="hm-hint">{t("stageHelp")}</p>
+          {view.issues.length > 0 && (
+            <div className="ds-issues" data-testid="design-issues">
+              <h2>{t("issues")}</h2>
+              <ul>
+                {view.issues.map((issue, index) => {
+                  const at = label.elements.findIndex((element) => element.id === issue.id);
+                  return (
+                    <li key={index} data-code={issue.code}>
+                      <button onClick={() => setSelected(issue.id)}>{describe(label.elements[at], at)}</button> {message(issue)}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+          <div className="ds-export">
+            <h2>{t("export")}</h2>
+            <div className="hm-row ds-buttons">
+              <button className="hm-primary" onClick={print} data-testid="design-print">{t("print")}{label.rows.length > 1 ? ` (${label.rows.length})` : ""}</button>
+              <button onClick={svgFile} data-testid="design-svg">{t("svg")}</button>
+              <button onClick={pngFile} data-testid="design-png">{t("png")}</button>
+            </div>
+            <p className="hm-hint">{t("printHelp")} {label.rows.length > 1 ? t("one") : ""}</p>
+          </div>
+        </section>
+
+        <div className="hm-editor">
+          <section className="hm-panel" data-testid="design-properties">
+            <h2>{t("selected")}</h2>
+            {!current && <p className="hm-hint">{t("nothing")}</p>}
+            {current && (
+              <div className="ds-fields">
+                <div className="ds-four">
+                  <label>{t("x")}{number(current.x, (x) => update(current.id, { x }), -500, 1000)}</label>
+                  <label>{t("y")}{number(current.y, (y) => update(current.id, { y }), -500, 1000)}</label>
+                  <label>{t("w")}{number(current.w, (w) => update(current.id, { w }), 2, 500)}</label>
+                  <label>{t("h")}{number(current.h, (h) => update(current.id, { h }), 2, 500)}</label>
+                </div>
+                {current.kind === "barcode" && (
+                  <>
+                    <label>{t("format")}
+                      <select value={current.type} data-testid="design-format" onChange={(event) => {
+                        const type = catalog.find((entry) => entry.id === event.target.value)!;
+                        // Content made for one format rarely suits another; start from that format's own example.
+                        update(current.id, { type: type.id, data: /\{[^{}]+\}/.test(current.data) ? current.data : type.sample });
+                      }}>
+                        {types.map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}
+                      </select>
+                    </label>
+                    <label>{t("content")}
+                      <input value={current.data} maxLength={LIMITS.text} data-testid="design-data" onChange={(event) => update(current.id, { data: event.target.value })} />
+                    </label>
+                    {!catalog.find((type) => type.id === current.type)?.twoDimensional && (
+                      <label className="hm-check"><input type="checkbox" checked={current.showText} onChange={(event) => update(current.id, { showText: event.target.checked })} />{t("showText")}</label>
+                    )}
+                    <p className="hm-hint" data-testid="design-module">{t("module")}: {fittedModule(current)}</p>
+                  </>
+                )}
+                {current.kind === "text" && (
+                  <>
+                    <label>{t("content")}
+                      <textarea rows={3} value={current.text} maxLength={LIMITS.text} data-testid="design-text" onChange={(event) => update(current.id, { text: event.target.value })} />
+                    </label>
+                    <div className="ds-four">
+                      <label>{t("fontSize")}{number(current.size, (next) => update(current.id, { size: next } as Partial<TextElement>), 4, 200, 1)}</label>
+                      <label>{t("align")}
+                        <select value={current.align} onChange={(event) => update(current.id, { align: event.target.value } as Partial<TextElement>)}>
+                          <option value="left">{t("left")}</option><option value="center">{t("center")}</option><option value="right">{t("right")}</option>
+                        </select>
+                      </label>
+                      <label>{t("color")}<input type="color" value={current.color} onChange={(event) => update(current.id, { color: event.target.value } as Partial<TextElement>)} /></label>
+                      <label className="hm-check"><input type="checkbox" checked={current.bold} onChange={(event) => update(current.id, { bold: event.target.checked } as Partial<TextElement>)} />{t("bold")}</label>
+                    </div>
+                  </>
+                )}
+                {(current.kind === "rect" || current.kind === "line") && (
+                  <div className="ds-four">
+                    <label>{t("stroke")}{number(current.stroke, (stroke) => update(current.id, { stroke } as Partial<ShapeElement>), 0.05, 20, 0.1)}</label>
+                    <label>{t("color")}<input type="color" value={current.color} onChange={(event) => update(current.id, { color: event.target.value } as Partial<ShapeElement>)} /></label>
+                  </div>
+                )}
+                {current.kind === "image" && (
+                  <button onClick={() => { replacing.current = current.id; picture.current?.click(); }}>{t("replace")}</button>
+                )}
+                {label.columns.length > 0 && (current.kind === "text" || current.kind === "barcode") && (
+                  <div className="hm-chips ds-columns" aria-label={t("insert")}>
+                    <span>{t("insert")}</span>
+                    {label.columns.map((column) => <button key={column} data-column={column} onClick={() => insertColumn(column)}>{`{${column}}`}</button>)}
+                  </div>
+                )}
+                {issueFor(current.id) && <p className="hm-status ds-issue" role="status">{message(issueFor(current.id)!)}</p>}
+                <label>{t("rotation")}
+                  <select value={current.rotation} data-testid="design-rotation" onChange={(event) => {
+                    const rotation = Number(event.target.value) as Rotation;
+                    // A quarter turn swaps the box's sides about its middle, so the element keeps its own shape.
+                    const swap = rotation % 180 !== current.rotation % 180;
+                    update(current.id, swap ? { rotation, w: current.h, h: current.w, x: Math.round((current.x + (current.w - current.h) / 2) * 10) / 10, y: Math.round((current.y + (current.h - current.w) / 2) * 10) / 10 } : { rotation });
+                  }}>
+                    {[0, 90, 180, 270].map((angle) => <option key={angle} value={angle}>{angle}°</option>)}
+                  </select>
+                </label>
+                <div className="hm-row ds-buttons">
+                  <button onClick={() => reorder(current.id, 1)} disabled={label.elements.at(-1)?.id === current.id}>{t("forward")}</button>
+                  <button onClick={() => reorder(current.id, -1)} disabled={label.elements[0]?.id === current.id}>{t("backward")}</button>
+                  <button onClick={() => duplicate(current)} data-testid="design-duplicate">{t("duplicate")}</button>
+                  <button onClick={() => remove(current.id)} data-testid="design-remove">{t("remove")}</button>
+                </div>
+              </div>
+            )}
+          </section>
+
+          <section className="hm-panel">
+            <h2>{t("label")}</h2>
+            <div className="ds-fields">
+              <label>{t("name")}<input value={label.name} maxLength={120} onChange={(event) => change({ ...label, name: event.target.value })} /></label>
+              <label>{t("size")}
+                <select value={size} data-testid="design-size" onChange={(event) => {
+                  const chosen = SIZES[Number(event.target.value)];
+                  if (chosen) change({ ...label, width: chosen[0], height: chosen[1] });
+                }}>
+                  {SIZES.map(([w, h], index) => <option key={index} value={index}>{w} × {h} mm</option>)}
+                  <option value={-1}>{t("custom")}</option>
+                </select>
+              </label>
+              <div className="ds-four">
+                <label>{t("width")}{number(label.width, (width) => change({ ...label, width }), LIMITS.side[0], LIMITS.side[1])}</label>
+                <label>{t("height")}{number(label.height, (height) => change({ ...label, height }), LIMITS.side[0], LIMITS.side[1])}</label>
+                <label>{t("dpi")}
+                  <select value={label.dpi} data-testid="design-dpi" onChange={(event) => change({ ...label, dpi: Number(event.target.value) as Dpi })}>
+                    {DPIS.map((dpi) => <option key={dpi} value={dpi}>{dpi} dpi</option>)}
+                  </select>
+                </label>
+              </div>
+              <p className="hm-hint">{t("dpiHelp")}</p>
+            </div>
+          </section>
+
+          <section className="hm-panel">
+            <h2>{t("data")}</h2>
+            <p className="hm-hint">{t("dataHelp")}</p>
+            {label.rows.length > 0 ? (
+              <div className="ds-fields">
+                <p data-testid="design-table"><strong>{label.rows.length}</strong> {t("rowsReady")} · {label.columns.map((column) => `{${column}}`).join(" ")}</p>
+                <button onClick={() => { change({ ...label, columns: [], rows: [] }); setRow(0); }}>{t("removeTable")}</button>
+              </div>
+            ) : (
+              <div className="ds-fields">
+                <textarea rows={5} value={table} placeholder={t("dataPlaceholder")} data-testid="design-paste" aria-label={t("data")} onChange={(event) => setTable(event.target.value)} />
+                <button disabled={!table.trim()} data-testid="design-use-table" onClick={() => {
+                  try {
+                    const next = tableFrom(parseTable(table));
+                    if (!next.rows.length) throw Error(t("tableError"));
+                    change({ ...label, ...next });
+                    setRow(0);
+                    setTable("");
+                  } catch (error) {
+                    explain(error);
+                  }
+                }}>{t("useTable")}</button>
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

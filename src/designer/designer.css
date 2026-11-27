@@ -1,0 +1,183 @@
+/* Free layout. The label is drawn once as an SVG; the boxes on top of it are
+   only handles for the pointer and the keyboard. */
+.ds-root .ds-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr);
+  gap: 22px;
+  align-items: start;
+}
+.ds-stage-panel {
+  position: sticky;
+  top: 12px;
+  display: grid;
+  gap: 14px;
+}
+.ds-toolbar,
+.ds-rows {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ds-toolbar > span {
+  font-size: 12px;
+  color: var(--hm-muted);
+}
+.ds-rows {
+  justify-content: center;
+}
+.ds-root .ds-rows button {
+  min-width: 42px;
+  font-size: 18px;
+  line-height: 1;
+}
+.ds-stage {
+  display: grid;
+  place-items: center;
+  min-height: 240px;
+  padding: 24px;
+  overflow: auto;
+  border-radius: 10px;
+  background-color: #e9ede6;
+  background-image: radial-gradient(#cfd8cb 1px, transparent 1px);
+  background-size: 14px 14px;
+}
+.ds-label {
+  position: relative;
+  flex: none;
+  background: #fff;
+  box-shadow: 0 2px 14px #1b2d2433;
+  overflow: hidden;
+}
+.ds-art {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  line-height: 0;
+}
+.ds-art svg {
+  display: block;
+}
+.ds-box {
+  position: absolute;
+  box-sizing: border-box;
+  cursor: move;
+  touch-action: none;
+  outline: 1px dashed transparent;
+  outline-offset: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.ds-box:hover {
+  outline-color: #7c9a8a;
+}
+.ds-box[data-issue] {
+  outline: 1px dashed #b42318;
+}
+.ds-box[data-selected="true"] {
+  outline: 1.5px solid #2f6fed;
+  z-index: 2;
+}
+.ds-box:focus-visible {
+  outline: 2px solid #2f6fed;
+  outline-offset: 2px;
+}
+.ds-handle {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  margin: -6px;
+  border: 1.5px solid #2f6fed;
+  border-radius: 50%;
+  background: #fff;
+  touch-action: none;
+}
+.ds-handle[data-handle="nw"] { left: 0; top: 0; cursor: nwse-resize; }
+.ds-handle[data-handle="n"] { left: 50%; top: 0; cursor: ns-resize; }
+.ds-handle[data-handle="ne"] { left: 100%; top: 0; cursor: nesw-resize; }
+.ds-handle[data-handle="e"] { left: 100%; top: 50%; cursor: ew-resize; }
+.ds-handle[data-handle="se"] { left: 100%; top: 100%; cursor: nwse-resize; }
+.ds-handle[data-handle="s"] { left: 50%; top: 100%; cursor: ns-resize; }
+.ds-handle[data-handle="sw"] { left: 0; top: 100%; cursor: nesw-resize; }
+.ds-handle[data-handle="w"] { left: 0; top: 50%; cursor: ew-resize; }
+/* Fingers need more to hold than a mouse pointer does. */
+@media (pointer: coarse) {
+  .ds-handle {
+    width: 20px;
+    height: 20px;
+    margin: -10px;
+  }
+}
+.ds-guide {
+  position: absolute;
+  background: #e0457b;
+  pointer-events: none;
+  z-index: 3;
+}
+.ds-guide-x { top: 0; bottom: 0; width: 1px; margin-left: -0.5px; }
+.ds-guide-y { left: 0; right: 0; height: 1px; margin-top: -0.5px; }
+.ds-fields {
+  display: grid;
+  gap: 12px;
+}
+.ds-four {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+.ds-root input[type="color"] {
+  padding: 3px;
+}
+.ds-buttons {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.ds-columns {
+  align-items: center;
+}
+.ds-columns > span {
+  font-size: 12px;
+  color: var(--hm-muted);
+}
+.ds-issues h2,
+.ds-export h2 {
+  font-size: 15px;
+}
+.ds-issues ul {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: #8a1c13;
+}
+.ds-root .ds-issues li button {
+  min-height: 0;
+  padding: 2px 8px;
+  font-size: 12px;
+  margin-inline-end: 6px;
+}
+.ds-root .ds-issue,
+.ds-root .ds-notice {
+  color: #8a1c13;
+}
+.ds-experimental {
+  margin-bottom: 16px;
+}
+.ds-export {
+  display: grid;
+  gap: 8px;
+}
+@media (max-width: 900px) {
+  .ds-root .ds-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ds-stage-panel {
+    position: static;
+  }
+  .ds-stage {
+    padding: 14px;
+  }
+}

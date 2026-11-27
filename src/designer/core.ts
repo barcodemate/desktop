@@ -1,0 +1,457 @@
+// A label laid out freely: barcodes, text, pictures and simple shapes, each in
+// its own box on a sheet measured in millimetres. Everything here is plain data
+// in and an SVG string out, so the same code draws the editor's preview, the
+// exported files and the printed pages.
+import { encode } from "../core/barcode";
+import { catalog, defaultDesign, xml } from "../core/model";
+
+export const SCHEMA = "barcodemate-design-1";
+export const DPIS = [203, 300, 600] as const;
+export type Dpi = (typeof DPIS)[number];
+export type Rotation = 0 | 90 | 180 | 270;
+export type Align = "left" | "center" | "right";
+
+/** The box is where the element sits on the label, after any rotation. */
+interface Box {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rotation: Rotation;
+}
+export interface BarcodeElement extends Box {
+  kind: "barcode";
+  type: string;
+  data: string;
+  showText: boolean;
+}
+export interface TextElement extends Box {
+  kind: "text";
+  text: string;
+  /** Points, as in every other text size in the app. */
+  size: number;
+  bold: boolean;
+  align: Align;
+  color: string;
+}
+export interface ImageElement extends Box {
+  kind: "image";
+  src: string;
+}
+export interface ShapeElement extends Box {
+  kind: "rect" | "line";
+  /** Millimetres. */
+  stroke: number;
+  color: string;
+}
+export type Element =
+  BarcodeElement | TextElement | ImageElement | ShapeElement;
+export type Kind = Element["kind"];
+
+export interface Label {
+  schema: typeof SCHEMA;
+  name: string;
+  width: number;
+  height: number;
+  /** The printer the barcodes are sized for: bars are whole numbers of its dots. */
+  dpi: Dpi;
+  elements: Element[];
+  /** A table to print from: one label per row, `{column}` filled in from it. */
+  columns: string[];
+  rows: string[][];
+}
+
+export const LIMITS = {
+  side: [10, 500],
+  elements: 60,
+  columns: 30,
+  rows: 1000,
+  cell: 500,
+  text: 2000,
+  image: 1_500_000,
+} as const;
+
+export class DesignError extends Error {
+  constructor(
+    readonly code:
+      | "invalid"
+      | "tooManyElements"
+      | "tooManyRows"
+      | "tooManyColumns"
+      | "imageTooLarge"
+      | "imageType",
+  ) {
+    super(code);
+  }
+}
+
+const COLOR = /^#[0-9a-f]{6}$/i;
+const IMAGE = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+=*$/;
+const round = (value: number) => Math.round(value * 100) / 100;
+const finite = (value: unknown, low: number, high: number): number => {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < low || value > high)
+    throw new DesignError("invalid");
+  return value;
+};
+const string = (value: unknown, max: number): string => {
+  if (typeof value !== "string" || value.length > max) throw new DesignError("invalid");
+  return value;
+};
+const boolean = (value: unknown): boolean => {
+  if (typeof value !== "boolean") throw new DesignError("invalid");
+  return value;
+};
+
+/** Checks anything read from storage, a backup file or another device, and returns a clean copy. */
+export function validateLabel(value: unknown): Label {
+  const v = value as Record<string, unknown> | null;
+  if (!v || typeof v !== "object" || v.schema !== SCHEMA) throw new DesignError("invalid");
+  if (!DPIS.includes(v.dpi as Dpi)) throw new DesignError("invalid");
+  if (!Array.isArray(v.elements) || !Array.isArray(v.columns) || !Array.isArray(v.rows))
+    throw new DesignError("invalid");
+  if (v.elements.length > LIMITS.elements) throw new DesignError("tooManyElements");
+  if (v.columns.length > LIMITS.columns) throw new DesignError("tooManyColumns");
+  if (v.rows.length > LIMITS.rows) throw new DesignError("tooManyRows");
+  const columns = v.columns.map((name) => string(name, 80));
+  if (new Set(columns).size !== columns.length || columns.some((name) => !name || /[{}]/.test(name)))
+    throw new DesignError("invalid");
+  const rows = v.rows.map((row) => {
+    if (!Array.isArray(row) || row.length !== columns.length) throw new DesignError("invalid");
+    return row.map((cell) => string(cell, LIMITS.cell));
+  });
+  const ids = new Set<string>();
+  const elements = v.elements.map((raw): Element => {
+    const e = raw as Record<string, unknown> | null;
+    if (!e || typeof e !== "object") throw new DesignError("invalid");
+    const id = string(e.id, 24);
+    if (!/^[a-z0-9]+$/.test(id) || ids.has(id)) throw new DesignError("invalid");
+    ids.add(id);
+    if (![0, 90, 180, 270].includes(e.rotation as number)) throw new DesignError("invalid");
+    const box = {
+      id,
+      x: finite(e.x, -500, 1000),
+      y: finite(e.y, -500, 1000),
+      w: finite(e.w, 0.5, 500),
+      h: finite(e.h, 0.5, 500),
+      rotation: e.rotation as Rotation,
+    };
+    const color = () => {
+      const c = string(e.color, 7);
+      if (!COLOR.test(c)) throw new DesignError("invalid");
+      return c.toLowerCase();
+    };
+    switch (e.kind) {
+      case "barcode":
+        if (!catalog.some((type) => type.id === e.type)) throw new DesignError("invalid");
+        return { ...box, kind: "barcode", type: e.type as string, data: string(e.data, LIMITS.text), showText: boolean(e.showText) };
+      case "text":
+        if (!["left", "center", "right"].includes(e.align as string)) throw new DesignError("invalid");
+        return { ...box, kind: "text", text: string(e.text, LIMITS.text), size: finite(e.size, 4, 200), bold: boolean(e.bold), align: e.align as Align, color: color() };
+      case "image": {
+        const src = string(e.src, LIMITS.image * 2);
+        if (src.length > LIMITS.image) throw new DesignError("imageTooLarge");
+        if (!IMAGE.test(src)) throw new DesignError("imageType");
+        return { ...box, kind: "image", src };
+      }
+      case "rect":
+      case "line":
+        return { ...box, kind: e.kind, stroke: finite(e.stroke, 0.05, 20), color: color() };
+      default:
+        throw new DesignError("invalid");
+    }
+  });
+  return {
+    schema: SCHEMA,
+    name: string(v.name, 120),
+    width: finite(v.width, LIMITS.side[0], LIMITS.side[1]),
+    height: finite(v.height, LIMITS.side[0], LIMITS.side[1]),
+    dpi: v.dpi as Dpi,
+    elements,
+    columns,
+    rows,
+  };
+}
+
+export const newId = (taken: Iterable<string>): string => {
+  const used = new Set(taken);
+  for (let n = used.size + 1; ; n++) if (!used.has(`e${n}`)) return `e${n}`;
+};
+
+/** A new element of a kind, sized sensibly for the label and placed in its middle. */
+export function newElement(label: Label, kind: Kind, image = ""): Element {
+  const id = newId(label.elements.map((element) => element.id));
+  const place = (w: number, h: number) => {
+    const width = Math.min(w, label.width), height = Math.min(h, label.height);
+    return { id, w: round(width), h: round(height), x: round((label.width - width) / 2), y: round((label.height - height) / 2), rotation: 0 as Rotation };
+  };
+  switch (kind) {
+    case "barcode": return { ...place(label.width * 0.8, label.height * 0.4), kind, type: "code128", data: "MATE-2026-001", showText: true };
+    case "text": return { ...place(label.width * 0.7, 6), kind, text: "Text", size: 12, bold: false, align: "center", color: "#000000" };
+    case "image": return { ...place(label.width * 0.3, label.width * 0.3), kind, src: image };
+    case "rect": return { ...place(label.width * 0.5, label.height * 0.4), kind, stroke: 0.4, color: "#000000" };
+    case "line": return { ...place(label.width * 0.8, 3), kind, stroke: 0.4, color: "#000000" };
+  }
+}
+
+export function newLabel(): Label {
+  const label: Label = { schema: SCHEMA, name: "Label", width: 60, height: 40, dpi: 300, elements: [], columns: [], rows: [] };
+  const title = newElement(label, "text");
+  label.elements.push({ ...title, x: 4, y: 4, w: 52, h: 7, text: "Product name", size: 14, bold: true } as TextElement);
+  const code = newElement(label, "barcode");
+  label.elements.push({ ...code, x: 4, y: 13, w: 52, h: 18 });
+  const note = newElement(label, "text");
+  label.elements.push({ ...note, x: 4, y: 33, w: 52, h: 4, text: "Batch 2026-11", size: 8 } as TextElement);
+  return label;
+}
+
+/** `{column}` becomes that column's value in the row. A name that is not a column stays as typed. */
+export function fill(text: string, label: Label, row: number): string {
+  const values = label.rows[row];
+  if (!values) return text;
+  return text.replace(/\{([^{}]+)\}/g, (whole, name: string) => {
+    const index = label.columns.indexOf(name.trim());
+    return index < 0 ? whole : values[index];
+  });
+}
+/** Names in braces that are not columns: usually a typo, and it would print as typed. */
+export function unknownFields(text: string, label: Label): string[] {
+  return [...text.matchAll(/\{([^{}]+)\}/g)].map((match) => match[1].trim()).filter((name) => !label.columns.includes(name));
+}
+
+export type IssueCode = "tooSmall" | "fine" | "encode" | "outside" | "unknownField";
+export interface Issue {
+  id: string;
+  code: IssueCode;
+  /** The encoder's own words for `encode`; a size in millimetres for `fine`; the names for `unknownField`. */
+  detail?: string;
+}
+
+interface Fitted {
+  svg: string;
+  width: number;
+  height: number;
+  module: number;
+}
+const fitted = new Map<string, Fitted | Error | "tooSmall">();
+
+/**
+ * The largest rendering of a barcode that fits a box while every bar stays a
+ * whole number of printer dots wide. Stretching a barcode to an arbitrary size
+ * makes its bars uneven on a real print head, which is the usual reason a
+ * resized barcode stops scanning; so the box only ever chooses between sizes
+ * that print exactly.
+ */
+export function fitBarcode(element: Pick<BarcodeElement, "type" | "showText">, data: string, dpi: number, width: number, height: number): Fitted | "tooSmall" {
+  const key = [element.type, element.showText, dpi, width.toFixed(2), height.toFixed(2), data].join("|");
+  let result = fitted.get(key);
+  if (result === undefined) {
+    try {
+      result = fit(element, data, dpi, width, height);
+    } catch (error) {
+      result = error instanceof Error ? error : Error(String(error));
+    }
+    if (fitted.size > 400) fitted.clear();
+    fitted.set(key, result);
+  }
+  if (result instanceof Error) throw result;
+  return result;
+}
+/** The encoder draws each module of a matrix code two units wide; everything else, stacked codes included, one. */
+const MATRIX = /qr|datamatrix|aztec|hanxin|dotcode|maxicode|codeone|ultracode|mailmark/;
+function fit(element: Pick<BarcodeElement, "type" | "showText">, data: string, dpi: number, width: number, height: number): Fitted | "tooSmall" {
+  const type = catalog.find((entry) => entry.id === element.type);
+  if (!type) throw Error("Unknown barcode format.");
+  const dot = 25.4 / dpi;
+  const unit = MATRIX.test(type.id) ? 2 : 1;
+  // The encoder refuses nominal modules under 0.08 mm, which is two dots at 600 dpi.
+  const least = Math.ceil(0.08 / dot - 1e-9);
+  const most = Math.floor(5 / dot);
+  const text = (dots: number) => Math.min(48, Math.max(5, dots * dot * 30));
+  // Quiet zone, in modules: ten beside a linear code, four around a QR code, two around the rest.
+  const quiet = (type.twoDimensional ? (/qr/.test(type.id) ? 4 : 2) : 10) * unit;
+  const design = (dots: number, bars: number, margin: number) => ({
+    ...defaultDesign(), type: element.type, data, dpi, name: "",
+    showText: element.showText && !type.twoDimensional, textSize: text(dots),
+    module: dots * dot, height: bars, quietX: margin * dots * dot, quietY: type.twoDimensional ? margin * dots * dot : 0,
+    foreground: "#000000", transparent: true,
+  });
+  const bare = encode(design(least, 10, 0));
+  const across = bare.width / least + 2 * quiet;
+  let dots = Math.min(most, Math.floor(width / dot / across + 1e-9));
+  if (!type.adjustableHeight) {
+    // Nothing but the module size changes how tall these are.
+    const down = bare.height / least + (type.twoDimensional ? 2 * quiet : 0);
+    dots = Math.min(dots, Math.floor(height / dot / down + 1e-9));
+  }
+  if (dots < least) return "tooSmall";
+  let bars = 10;
+  let drawn = encode(design(dots, bars, quiet));
+  if (type.adjustableHeight)
+    // Whatever the encoder adds around the bars (the digits, mostly) is found by
+    // drawing it; rounding to whole dots can leave it a dot over, so look again.
+    for (let attempt = 0; attempt < 3 && Math.abs(drawn.heightMm - height) > 0.005; attempt++) {
+      bars = Math.min(300, bars + height - drawn.heightMm - (attempt ? dot / 2 : 0));
+      if (bars < 2) return "tooSmall";
+      drawn = encode(design(dots, bars, quiet));
+      if (drawn.heightMm <= height + 0.005 && attempt) break;
+    }
+  if (drawn.widthMm > width + 0.01 || drawn.heightMm > height + 0.01) return "tooSmall";
+  return {
+    svg: `<svg x="${round((width - drawn.widthMm) / 2)}" y="${round((height - drawn.heightMm) / 2)}" width="${round(drawn.widthMm)}" height="${round(drawn.heightMm)}" viewBox="0 0 ${drawn.width} ${drawn.height}">${drawn.svg.replace(/^.*?<svg[^>]*>/s, "").replace(/<\/svg>\s*$/, "")}</svg>`,
+    width: drawn.widthMm,
+    height: drawn.heightMm,
+    module: drawn.actualModule * unit,
+  };
+}
+
+/** Modules finer than this are beyond many scanners and thermal printers. */
+export const FINE = { linear: 0.19, matrix: 0.25 };
+const POINT = 25.4 / 72;
+
+/** One label as an SVG measured in millimetres, with whatever is wrong with it. */
+export function renderLabel(label: Label, row = 0): { svg: string; issues: Issue[] } {
+  const issues: Issue[] = [];
+  const parts = label.elements.map((element) => {
+    const turned = element.rotation === 90 || element.rotation === 270;
+    // The element's own width and height, before it is turned to sit in its box.
+    const w = turned ? element.h : element.w, h = turned ? element.w : element.h;
+    if (element.x + element.w <= 0 || element.y + element.h <= 0 || element.x >= label.width || element.y >= label.height)
+      issues.push({ id: element.id, code: "outside" });
+    let content: string;
+    switch (element.kind) {
+      case "barcode": {
+        const missing = unknownFields(element.data, label);
+        if (label.rows.length && missing.length) issues.push({ id: element.id, code: "unknownField", detail: missing.join(", ") });
+        const empty = `<rect width="${w}" height="${h}" fill="none" stroke="#b42318" stroke-width="0.3" stroke-dasharray="1 1"/><path d="M0 0L${w} ${h}M${w} 0L0 ${h}" stroke="#b42318" stroke-width="0.2"/>`;
+        try {
+          const drawn = fitBarcode(element, fill(element.data, label, row), label.dpi, w, h);
+          if (drawn === "tooSmall") {
+            issues.push({ id: element.id, code: "tooSmall" });
+            content = empty;
+          } else {
+            const type = catalog.find((entry) => entry.id === element.type)!;
+            if (drawn.module < (type.twoDimensional ? FINE.matrix : FINE.linear) - 1e-6)
+              issues.push({ id: element.id, code: "fine", detail: drawn.module.toFixed(2) });
+            content = drawn.svg;
+          }
+        } catch (error) {
+          issues.push({ id: element.id, code: "encode", detail: error instanceof Error ? error.message : String(error) });
+          content = empty;
+        }
+        break;
+      }
+      case "text": {
+        const missing = unknownFields(element.text, label);
+        if (label.rows.length && missing.length) issues.push({ id: element.id, code: "unknownField", detail: missing.join(", ") });
+        const size = element.size * POINT;
+        const x = element.align === "left" ? 0 : element.align === "center" ? w / 2 : w;
+        const anchor = element.align === "left" ? "start" : element.align === "center" ? "middle" : "end";
+        content = fill(element.text, label, row).split("\n").map((line, index) =>
+          `<text x="${round(x)}" y="${round(size * (0.92 + index * 1.2))}" text-anchor="${anchor}" fill="${element.color}" font-family="Arial,Helvetica,sans-serif" font-size="${round(size)}"${element.bold ? ' font-weight="700"' : ""}>${xml(line)}</text>`).join("");
+        break;
+      }
+      case "image":
+        content = `<image href="${xml(element.src)}" width="${w}" height="${h}" preserveAspectRatio="xMidYMid meet"/>`;
+        break;
+      case "rect": {
+        const s = Math.min(element.stroke, w, h);
+        content = `<rect x="${round(s / 2)}" y="${round(s / 2)}" width="${round(w - s)}" height="${round(h - s)}" fill="none" stroke="${element.color}" stroke-width="${s}"/>`;
+        break;
+      }
+      case "line":
+        content = `<line x1="0" y1="${round(h / 2)}" x2="${w}" y2="${round(h / 2)}" stroke="${element.color}" stroke-width="${element.stroke}"/>`;
+        break;
+    }
+    const cx = round(element.x + element.w / 2), cy = round(element.y + element.h / 2);
+    return `<g transform="translate(${cx} ${cy}) rotate(${element.rotation}) translate(${round(-w / 2)} ${round(-h / 2)})">${content}</g>`;
+  });
+  return {
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${label.width}mm" height="${label.height}mm" viewBox="0 0 ${label.width} ${label.height}"><rect width="100%" height="100%" fill="#ffffff"/>${parts.join("")}</svg>`,
+    issues,
+  };
+}
+
+/** How many labels a print makes: one per row of the table, or the one label when there is none. */
+export const labelCount = (label: Label) => Math.max(1, label.rows.length);
+
+/** Every label on its own page of exactly the label's size, for the system print dialog. */
+export function labelDocument(label: Label): string {
+  const pages = Array.from({ length: labelCount(label) }, (_, row) => `<div class="page">${renderLabel(label, row).svg}</div>`);
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${xml(label.name)}</title><style>@page{size:${label.width}mm ${label.height}mm;margin:0}html,body{margin:0;padding:0;background:#fff}.page{width:${label.width}mm;height:${label.height}mm;overflow:hidden;break-after:page;page-break-after:always}.page:last-child{break-after:auto;page-break-after:auto}.page svg{display:block;width:${label.width}mm;height:${label.height}mm}</style></head><body>${pages.join("")}</body></html>`;
+}
+
+/** A pasted or imported table: the first line names the columns. */
+export function tableFrom(cells: string[][]): Pick<Label, "columns" | "rows"> {
+  if (!cells.length) return { columns: [], rows: [] };
+  const seen = new Set<string>();
+  const columns = cells[0].map((name, index) => {
+    let clean = name.trim().replace(/[{}]/g, "").slice(0, 80) || `Column ${index + 1}`;
+    for (let n = 2; seen.has(clean); n++) clean = `${clean.replace(/ \d+$/, "")} ${n}`;
+    seen.add(clean);
+    return clean;
+  });
+  if (columns.length > LIMITS.columns) throw new DesignError("tooManyColumns");
+  const rows = cells.slice(1).map((row) => columns.map((_, index) => (row[index] ?? "").slice(0, LIMITS.cell)));
+  if (rows.length > LIMITS.rows) throw new DesignError("tooManyRows");
+  return { columns, rows };
+}
+
+// Moving and resizing, kept apart from the screen so they can be tested.
+
+export type Handle = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+export const MIN_SIDE = 2;
+
+/** The nearest of the lines to snap to, if one is within reach. */
+export function snap(value: number, lines: number[], reach: number): number | null {
+  let best: number | null = null;
+  for (const line of lines) if (Math.abs(line - value) <= reach && (best === null || Math.abs(line - value) < Math.abs(best - value))) best = line;
+  return best;
+}
+/** The lines other things offer: the label's edges and middle, and every other element's. */
+export function snapLines(label: Label, except: string): { x: number[]; y: number[] } {
+  const x = [0, label.width / 2, label.width], y = [0, label.height / 2, label.height];
+  for (const element of label.elements) {
+    if (element.id === except) continue;
+    x.push(element.x, element.x + element.w / 2, element.x + element.w);
+    y.push(element.y, element.y + element.h / 2, element.y + element.h);
+  }
+  return { x, y };
+}
+export interface Moved {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** The lines it snapped to, for the editor to draw. */
+  guides: { x?: number; y?: number };
+}
+/** Drag the whole box. An edge or the middle catches on a nearby line; otherwise it lands on a 0.5 mm step. */
+export function move(box: Box, dx: number, dy: number, lines: { x: number[]; y: number[] } | null, reach: number): Moved {
+  const along = (start: number, size: number, delta: number, candidates: number[] | undefined) => {
+    const raw = start + delta;
+    if (candidates)
+      for (const offset of [0, size / 2, size]) {
+        const line = snap(raw + offset, candidates, reach);
+        if (line !== null) return { at: round(line - offset), guide: line };
+      }
+    return { at: Math.round(raw * 2) / 2, guide: undefined };
+  };
+  const x = along(box.x, box.w, dx, lines?.x), y = along(box.y, box.h, dy, lines?.y);
+  return { x: x.at, y: y.at, w: box.w, h: box.h, guides: { x: x.guide, y: y.guide } };
+}
+/** Drag one handle. The opposite side stays where it is and the box never gets smaller than MIN_SIDE. */
+export function resize(box: Box, handle: Handle, dx: number, dy: number, lines: { x: number[]; y: number[] } | null, reach: number): Moved {
+  let left = box.x, right = box.x + box.w, top = box.y, bottom = box.y + box.h;
+  const guides: Moved["guides"] = {};
+  const edge = (raw: number, candidates: number[] | undefined, axis: "x" | "y") => {
+    const line = candidates ? snap(raw, candidates, reach) : null;
+    if (line !== null) guides[axis] = line;
+    return line ?? Math.round(raw * 2) / 2;
+  };
+  if (handle.includes("w")) left = Math.min(edge(left + dx, lines?.x, "x"), right - MIN_SIDE);
+  if (handle.includes("e")) right = Math.max(edge(right + dx, lines?.x, "x"), left + MIN_SIDE);
+  if (handle.includes("n")) top = Math.min(edge(top + dy, lines?.y, "y"), bottom - MIN_SIDE);
+  if (handle.includes("s")) bottom = Math.max(edge(bottom + dy, lines?.y, "y"), top + MIN_SIDE);
+  return { x: round(left), y: round(top), w: round(right - left), h: round(bottom - top), guides };
+}
