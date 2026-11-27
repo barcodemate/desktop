@@ -337,3 +337,60 @@
   height: 1px;
   opacity: 0;
 }
+
+.ds-table {
+  max-width: 100%;
+  max-height: 260px;
+  overflow: auto;
+  border: 1px solid #d7dfdb;
+  border-radius: 8px;
+  background: #fff;
+}
+.ds-table table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+}
+.ds-table th,
+.ds-table td {
+  padding: 5px 10px;
+  border-bottom: 1px solid #e6ebe8;
+  border-inline-end: 1px solid #e6ebe8;
+  text-align: start;
+  white-space: nowrap;
+}
+.ds-table td {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ds-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #eef3f0;
+  font-weight: 600;
+}
+.ds-table thead tr.ds-table-fields th {
+  top: 27px;
+  background: #f6f9f7;
+  font-weight: 400;
+}
+.ds-table code {
+  font-size: 12px;
+  color: #1f5c44;
+}
+.ds-table .ds-table-n {
+  color: var(--hm-muted);
+  text-align: end;
+}
+.ds-table tbody tr {
+  cursor: pointer;
+}
+.ds-table tbody tr[data-current="true"] td {
+  background: #e3f1ea;
+}
+.ds-fields > .ds-table {
+  min-width: 0;
+  width: 100%;
+}

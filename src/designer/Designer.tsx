@@ -677,7 +677,25 @@ export function Designer({ language }: { language: string }) {
             <p className="hm-hint">{t("dataHelp")}</p>
             {label.rows.length > 0 ? (
               <div className="ds-fields">
-                <p data-testid="design-table"><strong>{label.rows.length}</strong> {t("rowsReady")} · {label.columns.map((column) => `\${${column}}`).join(" ")}</p>
+                <p data-testid="design-table"><strong>{label.rows.length}</strong> {t("rowsReady")}</p>
+                {/* Column names are never cut short; the values are, and the table scrolls sideways. */}
+                <div className="ds-table" dir="ltr" tabIndex={0} role="region" aria-label={t("tableView")} data-testid="design-table-view">
+                  <table>
+                    <thead>
+                      <tr><th scope="col" className="ds-table-n">#</th>{label.columns.map((column) => <th key={column} scope="col">{column}</th>)}</tr>
+                      <tr className="ds-table-fields"><th />{label.columns.map((column) => <th key={column} scope="col"><code>{`\${${column}}`}</code></th>)}</tr>
+                    </thead>
+                    <tbody>
+                      {label.rows.map((cells, index) => (
+                        <tr key={index} data-current={index === shown} onClick={() => setRow(index)}>
+                          <td className="ds-table-n">{index + 1}</td>
+                          {label.columns.map((column, at) => <td key={column} title={cells[at]}>{cells[at]}</td>)}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="hm-hint">{t("tableViewHelp")}</p>
                 <button onClick={() => { change({ ...label, columns: [], rows: [] }); setRow(0); }}>{t("removeTable")}</button>
               </div>
             ) : (
