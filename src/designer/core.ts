@@ -65,8 +65,10 @@ export const toneOf = (element: ImageElement): Tone => element.tone ?? "dither";
 /**
  * Pixels as black (1) or white (0) dots. Transparent parts count as white paper.
  * Dithering scatters dots so that a light colour prints as a light grey instead of vanishing.
+ * Lettering and line work are left out of the scattering: anything within `reach` dots of
+ * something truly dark is cut cleanly, so the soft edge of a letter stays a clean edge.
  */
-export function monochrome(rgba: ArrayLike<number>, width: number, height: number, tone: "dither" | "threshold", cut = CUT.usual): Uint8Array {
+export function monochrome(rgba: ArrayLike<number>, width: number, height: number, tone: "dither" | "threshold", cut = CUT.usual, reach = 2): Uint8Array {
   const grey = new Float32Array(width * height);
   for (let i = 0; i < grey.length; i++) {
     const alpha = rgba[i * 4 + 3] / 255;
@@ -78,10 +80,31 @@ export function monochrome(rgba: ArrayLike<number>, width: number, height: numbe
     for (let i = 0; i < grey.length; i++) out[i] = grey[i] < cut ? 1 : 0;
     return out;
   }
+  // Where the dark things are, widened by `reach`: across, then down.
+  const across = new Uint8Array(width * height), crisp = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    let last = -Infinity;
+    for (let x = 0; x < width; x++) { if (grey[y * width + x] < 96) last = x; if (x - last <= reach) across[y * width + x] = 1; }
+    last = Infinity;
+    for (let x = width - 1; x >= 0; x--) { if (grey[y * width + x] < 96) last = x; if (last - x <= reach) across[y * width + x] = 1; }
+  }
+  for (let x = 0; x < width; x++) {
+    let last = -Infinity;
+    for (let y = 0; y < height; y++) { if (across[y * width + x]) last = y; if (y - last <= reach) crisp[y * width + x] = 1; }
+    last = Infinity;
+    for (let y = height - 1; y >= 0; y--) { if (across[y * width + x]) last = y; if (last - y <= reach) crisp[y * width + x] = 1; }
+  }
+  const plain = Float32Array.from(grey);
   // Floyd–Steinberg: each dot's rounding error is handed on to the neighbours not yet decided.
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      const i = y * width + x, was = grey[i], now = was < 128 ? 0 : 255, error = was - now;
+      const i = y * width + x;
+      if (crisp[i] || plain[i] >= 245) {
+        // Decided on its own colour alone, and it passes nothing on: no stray dots around letters or on clean paper.
+        out[i] = plain[i] < 128 ? 1 : 0;
+        continue;
+      }
+      const was = grey[i], now = was < 128 ? 0 : 255, error = was - now;
       out[i] = now ? 0 : 1;
       if (x + 1 < width) grey[i + 1] += (error * 7) / 16;
       if (y + 1 < height) {

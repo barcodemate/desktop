@@ -19,17 +19,23 @@ type Reach = "none" | "invalid" | "checking" | "reachable" | "zebra" | "unreacha
  * `prepare` draws the labels and says how many there are, or throws with a
  * message to show; nothing is sent until the confirmation is answered.
  */
-export function PrinterPanel({ language, count, summary, prepare }: {
+export function PrinterPanel({ language, count, summary, prepare, single }: {
   language: string;
   count: number;
   /** Resolution and size, as the confirmation states them. */
   summary: string;
-  prepare: () => Promise<string[]>;
+  /** With a row, only that label is drawn. */
+  prepare: (only?: number) => Promise<string[]>;
+  /** Set (anew each time) to ask for one row to be sent; it still waits for the confirmation. */
+  single?: { row: number; ask: number } | null;
 }) {
   const t = (key: DesignKey, detail = "", limit = "") => designText(language, key, detail, limit);
   const [address, setAddress] = useState(savedAddress);
   const [reach, setReach] = useState<Reach>("none");
   const [asking, setAsking] = useState(false);
+  /** The one row being asked about, or null for all of them. */
+  const [only, setOnly] = useState<number | null>(null);
+  const root = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   const checking = useRef<AbortController | null>(null);
@@ -72,13 +78,26 @@ export function PrinterPanel({ language, count, summary, prepare }: {
   }, [address.host, address.port]);
 
   const connected = reach === "reachable" || reach === "zebra";
+  useEffect(() => {
+    if (!single) return;
+    root.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (busy) return;
+    if (!connected) {
+      setAsking(false);
+      setResult({ ok: false, text: t("printerFirst") });
+      return;
+    }
+    setResult(null);
+    setOnly(single.row);
+    setAsking(true);
+  }, [single?.ask]);
   const send = async () => {
     setBusy(true);
     setResult(null);
     try {
-      const jobs = await prepare();
+      const jobs = await prepare(only ?? undefined);
       for (const job of jobs) await sendHttpPrinter(address, job);
-      setResult({ ok: true, text: t("sent", String(count)) });
+      setResult({ ok: true, text: t("sent", String(only === null ? count : 1)) });
     } catch (error) {
       const known = error instanceof Error && error.name === "DesignNotice";
       setResult({ ok: false, text: known ? (error as Error).message : t("sendFailed") });
@@ -90,7 +109,7 @@ export function PrinterPanel({ language, count, summary, prepare }: {
   const status: Record<Reach, DesignKey> = { none: "printerNone", invalid: "printerInvalid", checking: "printerChecking", reachable: "printerReachable", zebra: "printerZebra", unreachable: "printerUnreachable" };
 
   return (
-    <div className="ds-printer" data-testid="design-printer">
+    <div className="ds-printer" data-testid="design-printer" ref={root}>
       <h2>{t("printer")}</h2>
       <p className="ds-printer-status" data-reach={reach} data-testid="design-printer-status" role="status">
         <span aria-hidden="true" className="ds-dot" />
@@ -110,13 +129,14 @@ export function PrinterPanel({ language, count, summary, prepare }: {
       </div>
       <p className="hm-hint">{t("printerShared")}</p>
       {!asking && (
-        <button className="hm-primary" disabled={!connected || busy} data-testid="design-send" onClick={() => { setResult(null); setAsking(true); }}>
+        <button className="hm-primary" disabled={!connected || busy} data-testid="design-send" onClick={() => { setResult(null); setOnly(null); setAsking(true); }}>
           {t("send")}{count > 1 ? ` (${count})` : ""}
         </button>
       )}
       {asking && (
         <div className="ds-confirm" role="alertdialog" aria-label={t("send")} data-testid="design-send-confirm">
-          <p>{t("sendConfirm", `${url}/pstprnt`, String(count))}</p>
+          <p>{t("sendConfirm", `${url}/pstprnt`, String(only === null ? count : 1))}</p>
+          {only !== null && <p data-testid="design-send-which"><strong>{t("sendWhich", String(only + 1), String(count))}</strong></p>}
           <p className="hm-hint">{summary}</p>
           <div className="hm-row ds-buttons">
             <button className="hm-primary" disabled={busy} data-testid="design-send-yes" onClick={() => void send()}>{t("sendYes")}</button>

@@ -440,3 +440,10 @@
   flex: 1 1 160px;
   min-width: 0;
 }
+
+.ds-root .ds-rows .ds-print-one {
+  min-width: 0;
+  margin-inline-start: 8px;
+  font-size: 14px;
+  line-height: 1.4;
+}

@@ -109,7 +109,8 @@ function inkPicture(element: ImageElement, dpi: Dpi): Promise<string> {
       const w = image.naturalWidth * scale, h = image.naturalHeight * scale;
       context.drawImage(image, (width - w) / 2, (height - h) / 2, w, h);
       const pixels = context.getImageData(0, 0, width, height);
-      const ink = monochrome(pixels.data, width, height, tone as "dither" | "threshold", cut);
+      // An enlarged picture has wider soft edges, so the clean cut around lettering reaches further.
+      const ink = monochrome(pixels.data, width, height, tone as "dither" | "threshold", cut, Math.min(12, Math.max(2, Math.ceil(scale * 2))));
       for (let i = 0; i < ink.length; i++) {
         const value = ink[i] ? 0 : 255;
         pixels.data[i * 4] = pixels.data[i * 4 + 1] = pixels.data[i * 4 + 2] = value;
@@ -289,6 +290,8 @@ export function Designer({ language }: { language: string }) {
 
   const shown = Math.min(row, labelCount(label) - 1);
   const [inked, setInked] = useState<Record<string, string>>({});
+  /** A request to send just one row to the printer; the printer panel asks for confirmation. */
+  const [single, setSingle] = useState<{ row: number; ask: number } | null>(null);
   useEffect(() => {
     let live = true;
     void inkPictures(label).then((next) => { if (live) setInked(next); });
@@ -483,11 +486,12 @@ export function Designer({ language }: { language: string }) {
     }
   };
   /** Every label of the job as ZPL, gathered into requests; refuses if any barcode could not be drawn. */
-  const zpl = async () => {
+  /** The print jobs for every label, or for one row only. */
+  const zpl = async (only?: number) => {
     const notice = (text: string) => Object.assign(Error(text), { name: "DesignNotice" });
     const labels: string[] = [];
     const pictures = await inkPictures(label);
-    for (let index = 0; index < labelCount(label); index++) {
+    for (let index = only ?? 0; index < (only === undefined ? labelCount(label) : only + 1); index++) {
       const drawn = renderLabel(label, index, pictures);
       if (drawn.issues.some((issue) => issue.code === "tooSmall" || issue.code === "encode")) throw notice(t("sendBlocked", String(index + 1)));
       const canvas = await rasterize(drawn.svg);
@@ -687,6 +691,7 @@ export function Designer({ language }: { language: string }) {
               <button aria-label={t("previous")} data-testid="design-row-previous" disabled={label.rows.length < 2} onClick={() => setRow((shown + label.rows.length - 1) % label.rows.length)}>←</button>
               <span data-testid="design-row" aria-live="polite">{shown + 1}/{label.rows.length}</span>
               <button aria-label={t("next")} data-testid="design-row-next" disabled={label.rows.length < 2} onClick={() => setRow((shown + 1) % label.rows.length)}>→</button>
+              <button className="ds-print-one" data-testid="design-send-one" onClick={() => setSingle({ row: shown, ask: Date.now() })}>{t("printPage")}</button>
             </div>
           )}
           {narrow && stepNoteBox}
@@ -706,7 +711,7 @@ export function Designer({ language }: { language: string }) {
               </ul>
             </div>
           )}
-          <PrinterPanel language={language} count={labelCount(label)} prepare={zpl}
+          <PrinterPanel language={language} count={labelCount(label)} prepare={zpl} single={single}
             summary={t("sendSummary", String(label.dpi), `${label.width} × ${label.height}`)} />
           <div className="ds-export">
             <h2>{t("export")}</h2>

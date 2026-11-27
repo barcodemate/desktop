@@ -356,6 +356,21 @@ test("a picture becomes printer dots: light colours survive as scattered dots, o
   assert.equal(share(monochrome(flat(0, 0, 0, 0), width, height, "dither")), 0);
   assert.equal(share(monochrome(flat(0, 0, 0, 0), width, height, "threshold", 254)), 0);
 
+  // Lettering stays clean: the soft grey edge of a black stroke is cut, not scattered,
+  // while a light patch away from it is still shaded. Twice the same picture gives twice the same dots.
+  const page = new Uint8Array(60 * 20 * 4).fill(255);
+  const paint = (x: number, value: number) => { for (let y = 0; y < 20; y++) page.set([value, value, value, 255], (y * 60 + x) * 4); };
+  for (let x = 10; x < 14; x++) paint(x, 0);
+  paint(9, 150); paint(14, 150); paint(8, 215); paint(15, 215);
+  for (let x = 35; x < 55; x++) paint(x, 150);
+  const dots = monochrome(page, 60, 20, "dither");
+  const column = (x: number) => Array.from({ length: 20 }, (_, y) => dots[y * 60 + x]).reduce((sum, dot) => sum + dot, 0);
+  assert.deepEqual([8, 9, 10, 13, 14, 15].map(column), [0, 0, 20, 20, 0, 0], "the stroke is exactly its own four dots wide");
+  const patch = Array.from({ length: 20 }, (_, i) => column(35 + i)).reduce((sum, n) => sum + n, 0) / 400;
+  assert.ok(patch > 0.3 && patch < 0.5, `the light patch is shaded, got ${patch}`);
+  assert.equal(column(25), 0, "clean paper stays clean");
+  assert.deepEqual(monochrome(page, 60, 20, "dither"), dots);
+
   // The choice is kept in a backup; a nonsense one is refused; the usual one is not written out.
   const label = newLabel();
   label.elements.push({ ...newElement(label, "image", "data:image/png;base64,AAAA"), tone: "threshold", cut: 200 } as never);
