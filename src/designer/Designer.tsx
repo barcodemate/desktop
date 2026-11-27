@@ -8,6 +8,8 @@ import {
 import { designText, type DesignKey } from "./i18n";
 
 const STORE = "barcodemate.design.v1";
+/** Set once someone has read why barcodes resize in steps and asked not to be told again. */
+const STEP_NOTE = "barcodemate.design.stepNote";
 const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 const SIZES: [number, number][] = [[40, 30], [50, 30], [60, 40], [70, 50], [100, 50], [100, 100], [100, 150]];
 const COMMON = ["code128", "qrcode", "ean13", "upca", "datamatrix", "code39", "ean8", "itf14", "gs1-128", "pdf417"];
@@ -58,6 +60,28 @@ export function Designer({ language }: { language: string }) {
   const [table, setTable] = useState("");
   const [room, setRoom] = useState(600);
   const [history, setHistory] = useState({ undo: 0, redo: 0 });
+  const [stepNote, setStepNote] = useState(false);
+  const [narrow, setNarrow] = useState(() => matchMedia("(max-width: 900px)").matches);
+  useEffect(() => {
+    const query = matchMedia("(max-width: 900px)");
+    const listen = () => setNarrow(query.matches);
+    query.addEventListener("change", listen);
+    return () => query.removeEventListener("change", listen);
+  }, []);
+  const noteWanted = useRef(true);
+  /** Resizing a barcode does not look like resizing anything else; say why when it happens. */
+  const explainSteps = () => {
+    if (!noteWanted.current) return;
+    try {
+      if (localStorage.getItem(STEP_NOTE) === "off") {
+        noteWanted.current = false;
+        return;
+      }
+    } catch {
+      // Without storage it is simply shown again next visit.
+    }
+    setStepNote(true);
+  };
   const undo = useRef<Label[]>([]), redo = useRef<Label[]>([]);
   const stage = useRef<HTMLDivElement>(null), backup = useRef<HTMLInputElement>(null), picture = useRef<HTMLInputElement>(null);
   const replacing = useRef<string | null>(null);
@@ -163,6 +187,7 @@ export function Designer({ language }: { language: string }) {
     if (!active.moved) {
       active.moved = true;
       remember();
+      if (active.handle && active.box.kind === "barcode") explainSteps();
     }
     const lines = event.altKey ? null : active.lines, reach = 6 / scale;
     const next = active.handle ? resize(active.box, active.handle, dx, dy, lines, reach) : move(active.box, dx, dy, lines, reach);
@@ -253,11 +278,29 @@ export function Designer({ language }: { language: string }) {
     try {
       const turned = element.rotation === 90 || element.rotation === 270;
       const drawn = fitBarcode(element, fill(element.data, label, shown), label.dpi, turned ? element.h : element.w, turned ? element.w : element.h);
-      return drawn === "tooSmall" ? "—" : `${drawn.module.toFixed(3)} mm`;
+      return drawn === "tooSmall" ? "—" : `${drawn.module.toFixed(3)} mm = ${Math.round(drawn.module / (25.4 / label.dpi))} ${t("dots")} (${label.dpi} dpi)`;
     } catch {
       return "—";
     }
   };
+
+  // Beside the label where there is a second column, straight under it where there is not:
+  // near the resizing either way, and never on top of it.
+  const stepNoteBox = stepNote && (
+            <div className="ds-step-note" role="dialog" aria-labelledby="ds-step-title" data-testid="design-step-note">
+              <h2 id="ds-step-title">{t("stepTitle")}</h2>
+              <p>{t("stepBody")}</p>
+              {current?.kind === "barcode" && <p><strong>{t("stepNow", fittedModule(current))}</strong></p>}
+              <div className="hm-row ds-buttons">
+                <button className="hm-primary" data-testid="design-step-never" onClick={() => {
+                  noteWanted.current = false;
+                  try { localStorage.setItem(STEP_NOTE, "off"); } catch { /* Then it is only for this visit. */ }
+                  setStepNote(false);
+                }}>{t("stepNever")}</button>
+                <button data-testid="design-step-close" onClick={() => setStepNote(false)}>{t("stepClose")}</button>
+              </div>
+            </div>
+  );
 
   return (
     <div className="hm-root ds-root" onKeyDown={shortcuts}>
@@ -341,6 +384,7 @@ export function Designer({ language }: { language: string }) {
               {guides.y !== undefined && <i className="ds-guide ds-guide-y" style={{ top: guides.y * scale }} />}
             </div>
           </div>
+          {narrow && stepNoteBox}
           {label.rows.length > 0 && (
             <div className="ds-rows">
               <button aria-label={t("previous")} disabled={shown === 0} onClick={() => setRow(shown - 1)}>‹</button>
@@ -376,6 +420,7 @@ export function Designer({ language }: { language: string }) {
         </section>
 
         <div className="hm-editor">
+          {!narrow && stepNoteBox}
           <section className="hm-panel" data-testid="design-properties">
             <h2>{t("selected")}</h2>
             {!current && <p className="hm-hint">{t("nothing")}</p>}
@@ -384,8 +429,8 @@ export function Designer({ language }: { language: string }) {
                 <div className="ds-four">
                   <label>{t("x")}{number(current.x, (x) => update(current.id, { x }), -500, 1000)}</label>
                   <label>{t("y")}{number(current.y, (y) => update(current.id, { y }), -500, 1000)}</label>
-                  <label>{t("w")}{number(current.w, (w) => update(current.id, { w }), 2, 500)}</label>
-                  <label>{t("h")}{number(current.h, (h) => update(current.id, { h }), 2, 500)}</label>
+                  <label>{t("w")}{number(current.w, (w) => { update(current.id, { w }); if (current.kind === "barcode") explainSteps(); }, 2, 500)}</label>
+                  <label>{t("h")}{number(current.h, (h) => { update(current.id, { h }); if (current.kind === "barcode") explainSteps(); }, 2, 500)}</label>
                 </div>
                 {current.kind === "barcode" && (
                   <>

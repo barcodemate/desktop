@@ -181,3 +181,31 @@
     padding: 14px;
   }
 }
+
+/* Why a barcode resizes in steps. Beside the label on a wide screen and under
+   it on a narrow one, so that it never covers the barcode being resized. */
+.ds-step-note {
+  position: sticky;
+  top: 12px;
+  z-index: 5;
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid #c9d6f5;
+  border-radius: 12px;
+  background: #f5f8ff;
+  box-shadow: 0 10px 30px #1b2d2433;
+  font-size: 13px;
+}
+.ds-root .ds-step-note h2 {
+  font-size: 15px;
+  margin: 0;
+}
+.ds-root .ds-step-note p {
+  margin: 0;
+}
+@media (max-width: 900px) {
+  .ds-step-note {
+    position: static;
+  }
+}

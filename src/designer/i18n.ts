@@ -90,6 +90,13 @@ const en = {
   storageFull:
     "This layout is too large to keep in this browser. Save it to a file, or remove a picture.",
   tableError: "The table could not be read.",
+  stepTitle: "Why the barcode grows in steps",
+  stepBody:
+    "A barcode is not stretched like a picture. Every bar must be a whole number of printer dots wide; a bar of two and a half dots prints uneven, and the code may not scan. So as you pull the box, the barcode stays the same until the box has room for the next size that prints exactly, then jumps to it. The space left over stays blank.",
+  stepNow: "Narrowest bar now: {detail}",
+  dots: "printer dots",
+  stepClose: "Close",
+  stepNever: "Got it, don't show again",
   experimental:
     "Free layout is being tried out. Zebra (ZPL) printing is not available here yet; print through the system dialog.",
 };
@@ -178,6 +185,12 @@ const zh: Record<DesignKey, string> = {
   imageType: "请使用 PNG、JPEG、GIF 或 WebP 图片。",
   storageFull: "这份排版太大，无法保存在此浏览器。请保存为文件，或移除一张图片。",
   tableError: "无法读取这张表格。",
+  stepTitle: "为什么条码是一档一档变大的",
+  stepBody: "条码不能像图片那样随意拉伸。每一根条的宽度必须是打印机整数个点；如果一根条是两个半点，打印出来粗细不均，就可能扫不出来。所以你拉动框的时候，条码会保持不变，直到框里放得下下一个能精确打印的尺寸，才跳到那一档。多出来的地方留白。",
+  stepNow: "当前最窄的条：{detail}",
+  dots: "个打印点",
+  stepClose: "关闭",
+  stepNever: "知道了，不再提示",
   experimental: "自由排版正在试用中。这里暂不支持 Zebra（ZPL）打印，请通过系统打印对话框打印。",
 };
 
@@ -264,6 +277,12 @@ const hant: Record<DesignKey, string> = {
   imageType: "請使用 PNG、JPEG、GIF 或 WebP 圖片。",
   storageFull: "這份排版太大，無法儲存在此瀏覽器。請儲存為檔案，或移除一張圖片。",
   tableError: "無法讀取這張表格。",
+  stepTitle: "為什麼條碼是一級一級變大的",
+  stepBody: "條碼不能像圖片那樣隨意拉伸。每一根條的寬度必須是印表機整數個點；如果一根條是兩個半點，列印出來粗細不均，就可能掃不出來。所以你拉動框的時候，條碼會保持不變，直到框裡放得下下一個能精確列印的尺寸，才跳到那一級。多出來的地方留白。",
+  stepNow: "目前最窄的條：{detail}",
+  dots: "個列印點",
+  stepClose: "關閉",
+  stepNever: "知道了，不再提示",
   experimental: "自由排版正在試用中。這裡暫不支援 Zebra（ZPL）列印，請透過系統列印對話框列印。",
 };
 
