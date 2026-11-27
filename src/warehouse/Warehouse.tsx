@@ -487,7 +487,7 @@ export function Warehouse({
     }
     setLinkedHost("");
   };
-  const selectPrinter = (printer: "office" | "thermal") => {
+  const selectPrinter = (printer: "office" | "thermal" | "zebra") => {
     if ((printer === "office") === (project.printer === "office")) return;
     patch({
       printer,
@@ -726,13 +726,17 @@ export function Warehouse({
                     {t("protocol")}
                     <select
                       data-testid="warehouse-protocol"
-                      disabled={busy || !selected}
+                      disabled={busy}
                       value={project.printer === "zebra" ? "zebra" : "thermal"}
-                      onChange={(e) =>
-                        patch({
-                          printer: e.target.value as "thermal" | "zebra",
-                        })
-                      }
+                      // Reaching for the brand list already says "thermal":
+                      // choose the card, so picking the brand shown first
+                      // (which fires no change event) still selects it.
+                      onPointerDown={() => selectPrinter("thermal")}
+                      onChange={(e) => {
+                        const printer = e.target.value as "thermal" | "zebra";
+                        if (selected) patch({ printer });
+                        else selectPrinter(printer);
+                      }}
                     >
                       <option value="thermal">{t("genericPdf")}</option>
                       <option value="zebra">{t("zebra")}</option>

@@ -16,6 +16,8 @@ const en = {
     "HTTP check completed. Verify the printer settings before sending a test page.",
   httpCheckFailed:
     "Could not reach the printer from this browser. Check the IP address, HTTP port and local network permission, then check again.",
+  httpAppleBlocked:
+    "Browsers on iPhone and iPad do not let a web page reach a printer on the local network. Safari, Chrome and the others all behave the same, and no setting changes it. Print from a computer or an Android phone instead.",
   httpPort: "HTTP port",
   httpOpenPrinter: "Open printer page",
   pdfTitle:
@@ -268,6 +270,8 @@ const zh: Record<keyof typeof en, string> = {
   httpReachable: "HTTP 检查已完成。请核对打印机设置后发送测试页。",
   httpCheckFailed:
     "浏览器无法连接打印机。请检查 IP、HTTP 端口及本地网络访问权限，再重新检查。",
+  httpAppleBlocked:
+    "iPhone 和 iPad 上的浏览器不允许网页直连局域网里的打印机，Safari、Chrome 等都一样，没有设置可以改变。请改用电脑或安卓手机打印。",
   httpPort: "HTTP 端口",
   httpOpenPrinter: "打开打印机页面",
   pdfTitle:
@@ -505,6 +509,8 @@ const hant: Record<keyof typeof en, string> = {
   httpReachable: "HTTP 檢查已完成。請核對印表機設定後傳送測試頁。",
   httpCheckFailed:
     "瀏覽器無法連接印表機。請檢查 IP、HTTP 連接埠及本機網路存取權限，再重新檢查。",
+  httpAppleBlocked:
+    "iPhone 和 iPad 上的瀏覽器不允許網頁直接連接區域網路裡的印表機，Safari、Chrome 等都一樣，沒有設定可以改變。請改用電腦或 Android 手機列印。",
   httpPort: "HTTP 連接埠",
   httpOpenPrinter: "開啟印表機頁面",
   pdfTitle:
