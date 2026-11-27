@@ -19,6 +19,30 @@ const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 const SIZES: [number, number][] = [[40, 30], [50, 30], [60, 40], [70, 50], [100, 50], [100, 100], [100, 150], [102, 152]];
 const COMMON = ["code128", "qrcode", "ean13", "upca", "datamatrix", "code39", "ean8", "itf14", "gs1-128", "pdf417"];
 
+// Layouts kept by name, beside the one being worked on. `current` is the kept layout the work came from.
+const LIBRARY = "barcodemate.design.library.v1";
+const LIBRARY_MOST = 50;
+interface Kept { id: string; name: string; label: Label }
+interface Library { current: string | null; items: Kept[] }
+function loadLibrary(): Library {
+  try {
+    const value = JSON.parse(localStorage.getItem(LIBRARY) || "null");
+    if (value && Array.isArray(value.items)) {
+      const items: Kept[] = [];
+      for (const item of value.items.slice(0, LIBRARY_MOST)) {
+        try {
+          if (typeof item.id === "string" && typeof item.name === "string") items.push({ id: item.id, name: item.name.slice(0, 120), label: validateLabel(item.label) });
+        } catch { /* One unreadable layout does not take the others with it. */ }
+      }
+      return { current: items.some((item) => item.id === value.current) ? value.current : null, items };
+    }
+  } catch { /* Nothing kept yet, or storage is closed. */ }
+  return { current: null, items: [] };
+}
+const same = (a: Label, b: Label) => {
+  try { return JSON.stringify(validateLabel(a)) === JSON.stringify(validateLabel(b)); } catch { return false; }
+};
+
 function load(): Label {
   try {
     const saved = localStorage.getItem(STORE);
@@ -119,6 +143,67 @@ export function Designer({ language }: { language: string }) {
   };
   const explain = (error: unknown) =>
     setNotice(error instanceof DesignError ? t(error.code) : error instanceof Error ? error.message : String(error));
+
+  const [library, setLibrary] = useState<Library>(loadLibrary);
+  const [ask, setAsk] = useState<{ kind: "switch"; to: string } | { kind: "delete" } | null>(null);
+  const kept = library.items.find((item) => item.id === library.current);
+  const modified = useMemo(() => !kept || !same(label, kept.label), [label, kept]);
+  const storeLibrary = (next: Library) => {
+    try {
+      localStorage.setItem(LIBRARY, JSON.stringify(next));
+    } catch {
+      setNotice(t("storageFull"));
+      return false;
+    }
+    setLibrary(next);
+    return true;
+  };
+  /** A name no other kept layout has, so the list never shows two alike. */
+  const freeName = (wanted: string, except?: string) => {
+    const base = wanted.trim() || t("untitled");
+    const taken = new Set(library.items.filter((item) => item.id !== except).map((item) => item.name));
+    if (!taken.has(base)) return base;
+    for (let n = 2; ; n++) if (!taken.has(`${base} ${n}`)) return `${base} ${n}`;
+  };
+  const keep = (copy: boolean) => {
+    const id = !copy && kept ? kept.id : newId(library.items.map((item) => item.id));
+    if ((!kept || copy) && library.items.length >= LIBRARY_MOST) {
+      setNotice(t("libraryFull"));
+      return null;
+    }
+    const name = freeName(label.name, id);
+    const saved = validateLabel({ ...label, name });
+    const items = library.items.some((item) => item.id === id)
+      ? library.items.map((item) => (item.id === id ? { id, name, label: saved } : item))
+      : [...library.items, { id, name, label: saved }];
+    const next = { current: id, items };
+    if (!storeLibrary(next)) return null;
+    if (name !== label.name) setLabel({ ...label, name });
+    setNotice(`${t("keptAs")} ${name}`);
+    return next;
+  };
+  const openKept = (id: string, from: Library = library) => {
+    const item = from.items.find((entry) => entry.id === id);
+    if (!item) return;
+    // Another layout is another piece of work: its undo steps do not belong to this one.
+    undo.current = [];
+    redo.current = [];
+    setHistory({ undo: 0, redo: 0 });
+    setLabel(item.label);
+    setSelected(null);
+    setRow(0);
+    setNotice("");
+    setAsk(null);
+    setCustomSize(!SIZES.some(([w, h]) => w === item.label.width && h === item.label.height));
+    storeLibrary({ ...from, current: id });
+  };
+  const choose = (id: string) => {
+    if (!id || id === library.current) return;
+    // A fresh page with nothing worth keeping, or a kept layout left untouched, can simply be left.
+    if (modified && (kept || label.elements.length)) setAsk({ kind: "switch", to: id });
+    else openKept(id);
+  };
+  const detach = () => { if (library.current) storeLibrary({ ...library, current: null }); setAsk(null); };
 
   useEffect(() => {
     try {
@@ -396,7 +481,36 @@ export function Designer({ language }: { language: string }) {
     <div className="hm-root ds-root" onKeyDown={shortcuts} onCopy={(event) => copyOut(event, false)} onCut={(event) => copyOut(event, true)} onPaste={(event) => void pasteIn(event)}>
       <div className="hm-heading">
         <div>
-          <h1>{t("title")}</h1>
+          <div className="ds-title">
+            <h1>{t("title")}</h1>
+            <div className="ds-library">
+              <select aria-label={t("library")} data-testid="design-library" value={library.current ?? ""} onChange={(event) => choose(event.target.value)}>
+                {!kept && <option value="">{library.items.length ? t("notKept") : t("noneKept")}</option>}
+                {library.items.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+              <button className={modified ? "hm-primary" : ""} disabled={!modified} data-testid="design-keep" onClick={() => keep(false)}>{t("keep")}</button>
+              {kept && <button data-testid="design-keep-copy" onClick={() => keep(true)}>{t("keepCopy")}</button>}
+              {kept && <button data-testid="design-forget" onClick={() => setAsk({ kind: "delete" })}>{t("forget")}</button>}
+              {kept && modified && <span className="ds-modified" data-testid="design-modified">{t("modified")}</span>}
+            </div>
+          </div>
+          {ask && (
+            <div className="ds-ask" role="alertdialog" aria-label={t("library")} data-testid="design-ask">
+              <span>{ask.kind === "delete" ? `${t("forgetAsk")} ${kept?.name ?? ""}` : t("switchAsk")}</span>
+              {ask.kind === "delete" ? (
+                <button className="hm-primary" data-testid="design-ask-yes" onClick={() => {
+                  storeLibrary({ current: null, items: library.items.filter((item) => item.id !== library.current) });
+                  setAsk(null);
+                }}>{t("forget")}</button>
+              ) : (
+                <>
+                  <button className="hm-primary" data-testid="design-ask-keep" onClick={() => { const next = keep(false); if (next) openKept(ask.to, next); }}>{t("keepThenSwitch")}</button>
+                  <button data-testid="design-ask-drop" onClick={() => openKept(ask.to)}>{t("switchAnyway")}</button>
+                </>
+              )}
+              <button data-testid="design-ask-no" onClick={() => setAsk(null)}>{t("cancel")}</button>
+            </div>
+          )}
           <p>{t("description")}</p>
         </div>
         <div className="hm-actions">
@@ -408,7 +522,7 @@ export function Designer({ language }: { language: string }) {
             <div className="hm-backup-options">
               <button onClick={() => download(`${fileName(label)}.json`, new Blob([JSON.stringify(validateLabel(label), null, 2)], { type: "application/json" }))}>{t("saveFile")}</button>
               <button onClick={() => backup.current?.click()}>{t("openFile")}</button>
-              <button onClick={() => { change(newLabel()); setSelected(null); setRow(0); }}>{t("startOver")}</button>
+              <button onClick={() => { change(newLabel()); setSelected(null); setRow(0); detach(); }}>{t("startOver")}</button>
             </div>
           </details>
         </div>
@@ -421,6 +535,7 @@ export function Designer({ language }: { language: string }) {
           if (!file) return;
           try {
             change(validateLabel(JSON.parse(await file.text())));
+            detach();
             setSelected(null);
             setRow(0);
           } catch (error) {
