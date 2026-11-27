@@ -87,6 +87,9 @@ test("columns fill text and barcodes row by row; a name that is no column is lef
   (label.elements[0] as TextElement).text = "{name} / { sku }\n{nmae}";
   barcode(label).data = "{sku}";
   assert.equal(fill("{name} {sku} {other}", label, 1), "Black tea B-2 {other}");
+  // The dollar form is the one the page offers; it must not leave a stray "$".
+  assert.equal(fill("${name} ${ sku } ${other} $5 {name}", label, 1), "Black tea B-2 ${other} $5 Black tea");
+  assert.deepEqual(unknownFields("${name}${nmae}", label), ["nmae"]);
   assert.deepEqual(unknownFields("{name}{nmae}", label), ["nmae"]);
   const first = renderLabel(label, 0), second = renderLabel(label, 1);
   assert.match(first.svg, />Green tea \/ A-1<\/text>/);

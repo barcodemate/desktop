@@ -281,18 +281,19 @@ export function newLabel(): Label {
   return label;
 }
 
-/** `{column}` becomes that column's value in the row. A name that is not a column stays as typed. */
+/** `${column}` (or plain `{column}`) becomes that column's value in the row. A name that is not a column stays as typed. */
+const FIELD = /\$?\{([^{}]+)\}/g;
 export function fill(text: string, label: Label, row: number): string {
   const values = label.rows[row];
   if (!values) return text;
-  return text.replace(/\{([^{}]+)\}/g, (whole, name: string) => {
+  return text.replace(FIELD, (whole, name: string) => {
     const index = label.columns.indexOf(name.trim());
     return index < 0 ? whole : values[index];
   });
 }
 /** Names in braces that are not columns: usually a typo, and it would print as typed. */
 export function unknownFields(text: string, label: Label): string[] {
-  return [...text.matchAll(/\{([^{}]+)\}/g)].map((match) => match[1].trim()).filter((name) => !label.columns.includes(name));
+  return [...text.matchAll(FIELD)].map((match) => match[1].trim()).filter((name) => !label.columns.includes(name));
 }
 
 export type IssueCode = "tooSmall" | "fineBar" | "fineModule" | "belowRetail" | "encode" | "outside" | "unknownField";

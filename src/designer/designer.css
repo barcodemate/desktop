@@ -309,3 +309,31 @@
   text-decoration: none;
   opacity: 0.6;
 }
+
+.ds-rows > span {
+  min-width: 64px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.ds-root .ds-file {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  padding: 8px 14px;
+  border: 1px solid #b9c6bf;
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+  font-size: 14px;
+}
+.ds-root .ds-file:focus-within {
+  outline: 2px solid #1f5c44;
+  outline-offset: 2px;
+}
+.ds-root .ds-file input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}

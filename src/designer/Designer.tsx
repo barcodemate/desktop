@@ -288,8 +288,8 @@ export function Designer({ language }: { language: string }) {
   );
   const insertColumn = (column: string) => {
     if (!current) return;
-    if (current.kind === "text") update(current.id, { text: `${current.text}{${column}}` });
-    else if (current.kind === "barcode") update(current.id, { data: `{${column}}` });
+    if (current.kind === "text") update(current.id, { text: `${current.text}\${${column}}` });
+    else if (current.kind === "barcode") update(current.id, { data: `\${${column}}` });
   };
 
   const svgFile = () => download(`${fileName(label)}.svg`, new Blob([view.svg], { type: "image/svg+xml" }));
@@ -474,14 +474,15 @@ export function Designer({ language }: { language: string }) {
               {guides.y !== undefined && <i className="ds-guide ds-guide-y" style={{ top: guides.y * scale }} />}
             </div>
           </div>
-          {narrow && stepNoteBox}
           {label.rows.length > 0 && (
-            <div className="ds-rows">
-              <button aria-label={t("previous")} disabled={shown === 0} onClick={() => setRow(shown - 1)}>‹</button>
-              <span data-testid="design-row">{t("previewRow")} {shown + 1} {t("of")} {label.rows.length}</span>
-              <button aria-label={t("next")} disabled={shown >= label.rows.length - 1} onClick={() => setRow(shown + 1)}>›</button>
+            // The arrows go round: past the last row comes the first again.
+            <div className="ds-rows" dir="ltr" role="group" aria-label={t("previewRow")}>
+              <button aria-label={t("previous")} data-testid="design-row-previous" disabled={label.rows.length < 2} onClick={() => setRow((shown + label.rows.length - 1) % label.rows.length)}>←</button>
+              <span data-testid="design-row" aria-live="polite">{shown + 1}/{label.rows.length}</span>
+              <button aria-label={t("next")} data-testid="design-row-next" disabled={label.rows.length < 2} onClick={() => setRow((shown + 1) % label.rows.length)}>→</button>
             </div>
           )}
+          {narrow && stepNoteBox}
           <p className="hm-hint">{t("stageHelp")}</p>
           {view.issues.length > 0 && (
             <div className="ds-issues" data-testid="design-issues">
@@ -604,7 +605,7 @@ export function Designer({ language }: { language: string }) {
                 {label.columns.length > 0 && (current.kind === "text" || current.kind === "barcode") && (
                   <div className="hm-chips ds-columns" aria-label={t("insert")}>
                     <span>{t("insert")}</span>
-                    {label.columns.map((column) => <button key={column} data-column={column} onClick={() => insertColumn(column)}>{`{${column}}`}</button>)}
+                    {label.columns.map((column) => <button key={column} data-column={column} onClick={() => insertColumn(column)}>{`\${${column}}`}</button>)}
                   </div>
                 )}
                 {issueFor(current.id) && <p className="hm-status ds-issue" role="status">{message(issueFor(current.id)!)}</p>}
@@ -676,7 +677,7 @@ export function Designer({ language }: { language: string }) {
             <p className="hm-hint">{t("dataHelp")}</p>
             {label.rows.length > 0 ? (
               <div className="ds-fields">
-                <p data-testid="design-table"><strong>{label.rows.length}</strong> {t("rowsReady")} · {label.columns.map((column) => `{${column}}`).join(" ")}</p>
+                <p data-testid="design-table"><strong>{label.rows.length}</strong> {t("rowsReady")} · {label.columns.map((column) => `\${${column}}`).join(" ")}</p>
                 <button onClick={() => { change({ ...label, columns: [], rows: [] }); setRow(0); }}>{t("removeTable")}</button>
               </div>
             ) : (
@@ -693,6 +694,24 @@ export function Designer({ language }: { language: string }) {
                     explain(error);
                   }
                 }}>{t("useTable")}</button>
+                <label className="ds-file">
+                  {t("chooseTable")}
+                  <input type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" data-testid="design-table-file" onChange={async (event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (!file) return;
+                    try {
+                      if (file.size > 2_000_000) throw new DesignError("tooManyRows");
+                      const next = tableFrom(parseTable(await file.text()));
+                      if (!next.rows.length) throw Error(t("tableError"));
+                      change({ ...label, ...next });
+                      setRow(0);
+                      setTable("");
+                    } catch (error) {
+                      explain(error);
+                    }
+                  }} />
+                </label>
               </div>
             )}
           </section>
