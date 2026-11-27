@@ -142,7 +142,9 @@ export function Designer({ language }: { language: string }) {
   const issueFor = (id: string) => view.issues.find((issue) => issue.id === id);
   const describe = (element: Element, index: number) => {
     const content = element.kind === "barcode" ? element.data : element.kind === "text" ? element.text.split("\n")[0] : "";
-    return `${t(element.kind)} ${index + 1}${content ? `: ${content.slice(0, 40)}` : ""}`;
+    // A QR code is a barcode to the program and a different thing to everyone else.
+    const kind = element.kind === "barcode" && catalog.find((type) => type.id === element.type)?.twoDimensional ? "matrix" : element.kind;
+    return `${t(kind)} ${index + 1}${content ? `: ${content.slice(0, 40)}` : ""}`;
   };
   const message = (issue: Issue) => t(issue.code, issue.detail, issue.limit);
 
@@ -151,9 +153,14 @@ export function Designer({ language }: { language: string }) {
     if (record) change(next);
     else setLabel(next);
   };
-  const add = (kind: Kind, image?: { src: string; ratio: number }) => {
+  const add = (kind: Kind | "qr", image?: { src: string; ratio: number }) => {
     if (label.elements.length >= LIMITS.elements) return explain(new DesignError("tooManyElements"));
-    let element = newElement(label, kind, image?.src);
+    let element = newElement(label, kind === "qr" ? "barcode" : kind, image?.src);
+    if (kind === "qr") {
+      // Square, and large enough on any label to scan from a phone.
+      const side = Math.round(Math.min(label.width, label.height) * 0.45);
+      element = { ...(element as BarcodeElement), type: "qrcode", data: "https://barcodemate.com/", showText: false, w: side, h: side, ...freeSpot(label, side, side) };
+    }
     if (image) {
       const w = Math.min(label.width * 0.4, label.height * 0.6 * image.ratio);
       element = { ...element, w: Math.round(w * 2) / 2, h: Math.round((w / image.ratio) * 2) / 2 };
@@ -397,7 +404,7 @@ export function Designer({ language }: { language: string }) {
         <section className="hm-panel ds-stage-panel" aria-label={t("stage")}>
           <div className="ds-toolbar" role="toolbar" aria-label={t("add")}>
             <span>{t("add")}</span>
-            {(["barcode", "text", "image", "rect", "line"] as Kind[]).map((kind) => (
+            {(["barcode", "qr", "text", "image", "rect", "line"] as const).map((kind) => (
               <button key={kind} data-add={kind} onClick={() => (kind === "image" ? picture.current?.click() : add(kind))}>{t(kind)}</button>
             ))}
           </div>
