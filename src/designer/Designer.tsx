@@ -2,8 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { parseTable } from "../core/batch";
 import { catalog } from "../core/model";
 import {
-  DPIS, DesignError, LIMITS, fitBarcode, fill, labelCount, labelDocument, move, newElement, newId, newLabel, renderLabel, resize, snapLines, tableFrom, validateLabel,
-  type BarcodeElement, type Dpi, type Element, type Handle, type Issue, type Kind, type Label, type Rotation, type ShapeElement, type TextElement,
+  DPIS, DesignError, LIMITS, fitBarcode, fill, labelCount, labelDocument, move, newElement, newId, newLabel, renderLabel, resize, restack, snapLines, tableFrom, validateLabel,
+  type BarcodeElement, type Dpi, type Element, type Handle, type Issue, type Kind, type Label, type Rotation, type ShapeElement, type Stack, type TextElement,
 } from "./core";
 import { designText, type DesignKey } from "./i18n";
 
@@ -142,12 +142,9 @@ export function Designer({ language }: { language: string }) {
     change({ ...label, elements: [...label.elements, copy] });
     setSelected(copy.id);
   };
-  const reorder = (id: string, by: 1 | -1) => {
-    const from = label.elements.findIndex((element) => element.id === id), to = from + by;
-    if (to < 0 || to >= label.elements.length) return;
-    const elements = [...label.elements];
-    [elements[from], elements[to]] = [elements[to], elements[from]];
-    change({ ...label, elements });
+  const stack = (id: string, to: Stack) => {
+    const next = restack(label, id, to);
+    if (next !== label) change(next);
   };
 
   const begin = (event: React.PointerEvent, element: Element, handle: Handle | null) => {
@@ -454,8 +451,10 @@ export function Designer({ language }: { language: string }) {
                   </select>
                 </label>
                 <div className="hm-row ds-buttons">
-                  <button onClick={() => reorder(current.id, 1)} disabled={label.elements.at(-1)?.id === current.id}>{t("forward")}</button>
-                  <button onClick={() => reorder(current.id, -1)} disabled={label.elements[0]?.id === current.id}>{t("backward")}</button>
+                  <button onClick={() => stack(current.id, "front")} disabled={label.elements.at(-1)?.id === current.id} data-testid="design-front">{t("front")}</button>
+                  <button onClick={() => stack(current.id, "forward")} disabled={label.elements.at(-1)?.id === current.id} data-testid="design-forward">{t("forward")}</button>
+                  <button onClick={() => stack(current.id, "backward")} disabled={label.elements[0]?.id === current.id} data-testid="design-backward">{t("backward")}</button>
+                  <button onClick={() => stack(current.id, "back")} disabled={label.elements[0]?.id === current.id} data-testid="design-back">{t("back")}</button>
                   <button onClick={() => duplicate(current)} data-testid="design-duplicate">{t("duplicate")}</button>
                   <button onClick={() => remove(current.id)} data-testid="design-remove">{t("remove")}</button>
                 </div>

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  DesignError, FINE, fill, fitBarcode, labelCount, labelDocument, move, newElement, newLabel, renderLabel, resize, snapLines, tableFrom, unknownFields, validateLabel,
+  DesignError, FINE, fill, fitBarcode, labelCount, labelDocument, move, newElement, newLabel, renderLabel, resize, restack, snapLines, tableFrom, unknownFields, validateLabel,
   type BarcodeElement, type Label, type TextElement,
 } from "../src/designer/core";
 
@@ -171,4 +171,23 @@ test("dragging lands on half millimetres, catches on edges and middles, and resi
   const snapped = resize(box, "e", 3.6, 0, { x: [60], y: [] }, 1);
   assert.equal(snapped.w, 56);
   assert.equal(snapped.guides.x, 60);
+});
+
+test("one step in the stack passes the nearest element it overlaps, not whatever happens to be next", () => {
+  const label = newLabel();
+  // A picture over the title only: the barcode and the note lie elsewhere on the label.
+  label.elements.push({ ...newElement(label, "image", "data:image/png;base64,iVBORw0KGgo="), x: 10, y: 2, w: 20, h: 8 });
+  const order = (l: Label) => l.elements.map((e) => e.kind + (e.kind === "text" ? ":" + e.text.slice(0, 5) : ""));
+  assert.deepEqual(order(label), ["text:Produ", "barcode", "text:Batch", "image"]);
+  const id = label.elements[3].id;
+  const under = restack(label, id, "backward");
+  assert.deepEqual(order(under), ["image", "text:Produ", "barcode", "text:Batch"]);
+  assert.deepEqual(order(restack(under, id, "forward")), ["text:Produ", "image", "barcode", "text:Batch"]);
+  assert.deepEqual(order(restack(under, id, "front")), order(label));
+  assert.deepEqual(order(restack(label, id, "back")), order(under));
+  // Already there, or overlapping nothing further: at the end it stays, otherwise it goes all the way.
+  assert.equal(restack(label, id, "front"), label);
+  assert.equal(restack(under, id, "backward"), under);
+  assert.deepEqual(order(restack(label, label.elements[2].id, "backward")), ["text:Batch", "text:Produ", "barcode", "image"]);
+  assert.equal(restack(label, "nope", "front"), label);
 });

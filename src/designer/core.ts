@@ -397,6 +397,32 @@ export function tableFrom(cells: string[][]): Pick<Label, "columns" | "rows"> {
   return { columns, rows };
 }
 
+export type Stack = "forward" | "backward" | "front" | "back";
+/**
+ * Changes what is drawn over what. One step forward or backward passes the
+ * nearest element that this one actually overlaps: stepping past things lying
+ * elsewhere on the label would change nothing anyone can see.
+ */
+export function restack(label: Label, id: string, to: Stack): Label {
+  const from = label.elements.findIndex((element) => element.id === id);
+  if (from < 0) return label;
+  const moving = label.elements[from];
+  const overlaps = (other: Element) => other.x < moving.x + moving.w && moving.x < other.x + other.w && other.y < moving.y + moving.h && moving.y < other.y + other.h;
+  const last = label.elements.length - 1;
+  let target = to === "front" ? last : to === "back" ? 0 : from;
+  if (to === "forward") {
+    target = last;
+    for (let index = from + 1; index <= last; index++) if (overlaps(label.elements[index])) { target = index; break; }
+  } else if (to === "backward") {
+    target = 0;
+    for (let index = from - 1; index >= 0; index--) if (overlaps(label.elements[index])) { target = index; break; }
+  }
+  if (target === from) return label;
+  const elements = label.elements.filter((element) => element.id !== id);
+  elements.splice(target, 0, moving);
+  return { ...label, elements };
+}
+
 // Moving and resizing, kept apart from the screen so they can be tested.
 
 export type Handle = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
