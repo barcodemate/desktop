@@ -275,3 +275,37 @@
 .ds-root .ds-caution {
   color: #8a5a00;
 }
+
+/* A field whose name has a small action beside it. */
+.ds-named {
+  display: grid;
+  gap: 5px;
+  max-width: 320px;
+}
+.ds-name-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.ds-root .ds-name-row label {
+  flex: none;
+}
+.ds-root button.ds-text-button {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #2f6fed;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.ds-root button.ds-text-button:hover {
+  background: none;
+  color: #1d4fc0;
+}
+.ds-root button.ds-text-button:disabled {
+  color: var(--hm-muted);
+  text-decoration: none;
+  opacity: 0.6;
+}

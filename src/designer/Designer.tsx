@@ -506,16 +506,19 @@ export function Designer({ language }: { language: string }) {
                     {!catalog.find((type) => type.id === current.type)?.twoDimensional && (
                       <label className="hm-check"><input type="checkbox" checked={current.showText} onChange={(event) => update(current.id, { showText: event.target.checked })} />{t("showText")}</label>
                     )}
-                    <div className="ds-four" data-testid="design-quiet">
-                      <label>{t(leastModule(current.type).code === "fineModule" ? "quietMatrix" : "quiet")}
-                        <input type="number" inputMode="numeric" min={0} max={QUIET_MOST} step={1} value={current.quiet ?? standardQuiet(current.type)}
-                          onChange={(event) => {
-                            const next = Number(event.target.value);
-                            if (event.target.value !== "" && Number.isInteger(next) && next >= 0 && next <= QUIET_MOST)
-                              update(current.id, { quiet: next === standardQuiet(current.type) ? undefined : next } as Partial<BarcodeElement>);
-                          }} />
-                      </label>
-                      {current.quiet !== undefined && <button onClick={() => update(current.id, { quiet: undefined } as Partial<BarcodeElement>)}>{t("quietReset")}</button>}
+                    {/* The reset sits beside the name and is always there, so nothing appears or moves when the number changes. */}
+                    <div className="ds-named" data-testid="design-quiet">
+                      <div className="ds-name-row">
+                        <label htmlFor="ds-quiet">{t(leastModule(current.type).code === "fineModule" ? "quietMatrix" : "quiet")}</label>
+                        <button className="ds-text-button" disabled={current.quiet === undefined} data-testid="design-quiet-reset"
+                          onClick={() => update(current.id, { quiet: undefined } as Partial<BarcodeElement>)}>{t("quietReset")}</button>
+                      </div>
+                      <input id="ds-quiet" type="number" inputMode="numeric" min={0} max={QUIET_MOST} step={1} value={current.quiet ?? standardQuiet(current.type)}
+                        onChange={(event) => {
+                          const next = Number(event.target.value);
+                          if (event.target.value !== "" && Number.isInteger(next) && next >= 0 && next <= QUIET_MOST)
+                            update(current.id, { quiet: next === standardQuiet(current.type) ? undefined : next } as Partial<BarcodeElement>);
+                        }} />
                     </div>
                     {current.quiet !== undefined && current.quiet < standardQuiet(current.type) && (
                       <p className="hm-hint ds-caution" data-testid="design-quiet-low">{t("quietLow", String(standardQuiet(current.type)))}</p>
