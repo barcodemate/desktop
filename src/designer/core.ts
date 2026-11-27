@@ -8,6 +8,14 @@ import { catalog, defaultDesign, xml } from "../core/model";
 export const SCHEMA = "barcodemate-design-1";
 export const DPIS = [203, 300, 600] as const;
 export type Dpi = (typeof DPIS)[number];
+/**
+ * Label printers are sold as 203, 300 and 600 dpi, but their heads are built in
+ * whole dots per millimetre: 8, 12 and 24. Sizing bars by the trade name would
+ * leave them a percent or so off the real dots, and uneven on paper.
+ */
+export const dotsPerMm = (dpi: Dpi): number => (dpi === 203 ? 8 : dpi === 600 ? 24 : 12);
+/** The resolution to draw at so that one pixel is one dot of the head. */
+export const printDpi = (dpi: Dpi): number => dotsPerMm(dpi) * 25.4;
 export type Rotation = 0 | 90 | 180 | 270;
 export type Align = "left" | "center" | "right";
 
@@ -219,16 +227,20 @@ export function unknownFields(text: string, label: Label): string[] {
   return [...text.matchAll(/\{([^{}]+)\}/g)].map((match) => match[1].trim()).filter((name) => !label.columns.includes(name));
 }
 
-export type IssueCode = "tooSmall" | "fine" | "encode" | "outside" | "unknownField";
+export type IssueCode = "tooSmall" | "fineBar" | "fineModule" | "belowRetail" | "encode" | "outside" | "unknownField";
 export interface Issue {
   id: string;
   code: IssueCode;
-  /** The encoder's own words for `encode`; a size in millimetres for `fine`; the names for `unknownField`. */
+  /** The encoder's own words for `encode`; the size drawn, in millimetres, for the three about size; the names for `unknownField`. */
   detail?: string;
+  /** The size it should be at least, in millimetres, for the three about size. */
+  limit?: string;
 }
 
 interface Fitted {
-  svg: string;
+  /** The drawing itself, in pixels of the resolution it was fitted for. */
+  inner: string;
+  pixels: [number, number];
   width: number;
   height: number;
   module: number;
@@ -270,48 +282,72 @@ function fit(element: Pick<BarcodeElement, "type" | "showText">, data: string, d
   const text = (dots: number) => Math.min(48, Math.max(5, dots * dot * 30));
   // Quiet zone, in modules: ten beside a linear code, four around a QR code, two around the rest.
   const quiet = (type.twoDimensional ? (/qr/.test(type.id) ? 4 : 2) : 10) * unit;
-  const design = (dots: number, bars: number, margin: number) => ({
+  const design = (dots: number, bars: number, margin: number, words = true) => ({
     ...defaultDesign(), type: element.type, data, dpi, name: "",
-    showText: element.showText && !type.twoDimensional, textSize: text(dots),
+    showText: words && element.showText && !type.twoDimensional, textSize: text(dots),
     module: dots * dot, height: bars, quietX: margin * dots * dot, quietY: type.twoDimensional ? margin * dots * dot : 0,
     foreground: "#000000", transparent: true,
   });
-  const bare = encode(design(least, 10, 0));
-  const across = bare.width / least + 2 * quiet;
-  let dots = Math.min(most, Math.floor(width / dot / across + 1e-9));
-  if (!type.adjustableHeight) {
+  // The bars alone say how large it could possibly be. The text under them is
+  // left out of this measure: at the smallest module it is far wider than the
+  // bars, which says nothing about how wide it is at a size worth printing.
+  const bare = encode(design(least, 10, 0, false));
+  let dots = Math.min(most, Math.floor(width / dot / (bare.width / least + 2 * quiet) + 1e-9));
+  if (!type.adjustableHeight)
     // Nothing but the module size changes how tall these are.
-    const down = bare.height / least + (type.twoDimensional ? 2 * quiet : 0);
-    dots = Math.min(dots, Math.floor(height / dot / down + 1e-9));
+    dots = Math.min(dots, Math.floor(height / dot / (bare.height / least + (type.twoDimensional ? 2 * quiet : 0)) + 1e-9));
+  // Then the real thing, text and all, stepping down until it is inside the box.
+  for (; dots >= least; dots--) {
+    let bars = 10;
+    let drawn = encode(design(dots, bars, quiet));
+    let fits = true;
+    if (type.adjustableHeight)
+      // Whatever the encoder adds around the bars (the digits, mostly) is found by
+      // drawing it; rounding to whole dots can leave it a dot over, so look again.
+      for (let attempt = 0; attempt < 3 && Math.abs(drawn.heightMm - height) > 0.005; attempt++) {
+        bars = Math.min(300, bars + height - drawn.heightMm - (attempt ? dot / 2 : 0));
+        if (bars < 2) {
+          fits = false;
+          break;
+        }
+        drawn = encode(design(dots, bars, quiet));
+        if (drawn.heightMm <= height + 0.005 && attempt) break;
+      }
+    if (!fits || drawn.widthMm > width + 0.01 || drawn.heightMm > height + 0.01) continue;
+    return {
+      inner: drawn.svg.replace(/^.*?<svg[^>]*>/s, "").replace(/<\/svg>\s*$/, ""),
+      pixels: [drawn.width, drawn.height],
+      width: drawn.widthMm,
+      height: drawn.heightMm,
+      module: drawn.actualModule * unit,
+    };
   }
-  if (dots < least) return "tooSmall";
-  let bars = 10;
-  let drawn = encode(design(dots, bars, quiet));
-  if (type.adjustableHeight)
-    // Whatever the encoder adds around the bars (the digits, mostly) is found by
-    // drawing it; rounding to whole dots can leave it a dot over, so look again.
-    for (let attempt = 0; attempt < 3 && Math.abs(drawn.heightMm - height) > 0.005; attempt++) {
-      bars = Math.min(300, bars + height - drawn.heightMm - (attempt ? dot / 2 : 0));
-      if (bars < 2) return "tooSmall";
-      drawn = encode(design(dots, bars, quiet));
-      if (drawn.heightMm <= height + 0.005 && attempt) break;
-    }
-  if (drawn.widthMm > width + 0.01 || drawn.heightMm > height + 0.01) return "tooSmall";
-  return {
-    svg: `<svg x="${round((width - drawn.widthMm) / 2)}" y="${round((height - drawn.heightMm) / 2)}" width="${round(drawn.widthMm)}" height="${round(drawn.heightMm)}" viewBox="0 0 ${drawn.width} ${drawn.height}">${drawn.svg.replace(/^.*?<svg[^>]*>/s, "").replace(/<\/svg>\s*$/, "")}</svg>`,
-    width: drawn.widthMm,
-    height: drawn.heightMm,
-    module: drawn.actualModule * unit,
-  };
+  return "tooSmall";
 }
 
-/** Modules finer than this are beyond many scanners and thermal printers. */
-export const FINE = { linear: 0.19, matrix: 0.25 };
+/**
+ * Rules of thumb, not a standard: under these, many general-purpose scanners
+ * and thermal printers struggle, and a printed sample is worth testing. `bar`
+ * is the narrowest bar of a linear or stacked code (7.5 mil); `square` is the
+ * side of one square of a matrix code (10 mil).
+ */
+export const FINE = { bar: 0.19, square: 0.25 };
+/**
+ * EAN and UPC are different: GS1 fixes their narrowest bar at 0.33 mm and
+ * allows it down to 80% of that at a shop's checkout, no further.
+ */
+export const RETAIL = { types: /^(ean13|ean8|upca|upce|isbn|ismn|issn)(composite)?$/, least: 0.264 };
+/** The smallest sensible narrowest element for a format, and which warning says so. */
+export function leastModule(type: string): { limit: number; code: "fineBar" | "fineModule" | "belowRetail" } {
+  if (RETAIL.types.test(type)) return { limit: RETAIL.least, code: "belowRetail" };
+  return MATRIX.test(type) ? { limit: FINE.square, code: "fineModule" } : { limit: FINE.bar, code: "fineBar" };
+}
 const POINT = 25.4 / 72;
 
 /** One label as an SVG measured in millimetres, with whatever is wrong with it. */
 export function renderLabel(label: Label, row = 0): { svg: string; issues: Issue[] } {
   const issues: Issue[] = [];
+  const dots = dotsPerMm(label.dpi);
   const parts = label.elements.map((element) => {
     const turned = element.rotation === 90 || element.rotation === 270;
     // The element's own width and height, before it is turned to sit in its box.
@@ -325,15 +361,20 @@ export function renderLabel(label: Label, row = 0): { svg: string; issues: Issue
         if (label.rows.length && missing.length) issues.push({ id: element.id, code: "unknownField", detail: missing.join(", ") });
         const empty = `<rect width="${w}" height="${h}" fill="none" stroke="#b42318" stroke-width="0.3" stroke-dasharray="1 1"/><path d="M0 0L${w} ${h}M${w} 0L0 ${h}" stroke="#b42318" stroke-width="0.2"/>`;
         try {
-          const drawn = fitBarcode(element, fill(element.data, label, row), label.dpi, w, h);
+          const drawn = fitBarcode(element, fill(element.data, label, row), printDpi(label.dpi), w, h);
           if (drawn === "tooSmall") {
             issues.push({ id: element.id, code: "tooSmall" });
             content = empty;
           } else {
-            const type = catalog.find((entry) => entry.id === element.type)!;
-            if (drawn.module < (type.twoDimensional ? FINE.matrix : FINE.linear) - 1e-6)
-              issues.push({ id: element.id, code: "fine", detail: drawn.module.toFixed(2) });
-            content = drawn.svg;
+            const least = leastModule(element.type);
+            if (drawn.module < least.limit - 1e-6)
+              issues.push({ id: element.id, code: least.code, detail: drawn.module.toFixed(3), limit: least.limit.toFixed(3) });
+            // Placed by hand rather than through the box's middle: the bars are whole
+            // dots wide, and only stay so on paper if they also start on a dot.
+            const [bw, bh] = turned ? [drawn.height, drawn.width] : [drawn.width, drawn.height];
+            const left = Math.round((element.x + (element.w - bw) / 2) * dots) / dots, top = Math.round((element.y + (element.h - bh) / 2) * dots) / dots;
+            const origin = { 0: [left, top], 90: [left + bw, top], 180: [left + bw, top + bh], 270: [left, top + bh] }[element.rotation];
+            return `<g transform="translate(${origin[0].toFixed(4)} ${origin[1].toFixed(4)}) rotate(${element.rotation})"><svg width="${drawn.width.toFixed(4)}" height="${drawn.height.toFixed(4)}" viewBox="0 0 ${drawn.pixels[0]} ${drawn.pixels[1]}">${drawn.inner}</svg></g>`;
           }
         } catch (error) {
           issues.push({ id: element.id, code: "encode", detail: error instanceof Error ? error.message : String(error) });

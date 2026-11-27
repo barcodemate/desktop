@@ -2,16 +2,19 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { parseTable } from "../core/batch";
 import { catalog } from "../core/model";
 import {
-  DPIS, DesignError, LIMITS, fitBarcode, fill, labelCount, labelDocument, move, newElement, newId, newLabel, renderLabel, resize, restack, snapLines, tableFrom, validateLabel,
+  DPIS, DesignError, LIMITS, dotsPerMm, fitBarcode, fill, labelCount, labelDocument, move, newElement, newId, newLabel, printDpi, renderLabel, resize, restack, snapLines, tableFrom, validateLabel,
   type BarcodeElement, type Dpi, type Element, type Handle, type Issue, type Kind, type Label, type Rotation, type ShapeElement, type Stack, type TextElement,
 } from "./core";
 import { designText, type DesignKey } from "./i18n";
+import { PrinterPanel } from "./PrinterPanel";
+import { bitmapZpl, labelDots, zplJobs } from "./zpl";
 
 const STORE = "barcodemate.design.v1";
 /** Set once someone has read why barcodes resize in steps and asked not to be told again. */
 const STEP_NOTE = "barcodemate.design.stepNote";
 const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
-const SIZES: [number, number][] = [[40, 30], [50, 30], [60, 40], [70, 50], [100, 50], [100, 100], [100, 150]];
+// 102 by 152 is the 4 by 6 inch shipping label, which is sold under both that name and 100 by 150.
+const SIZES: [number, number][] = [[40, 30], [50, 30], [60, 40], [70, 50], [100, 50], [100, 100], [100, 150], [102, 152]];
 const COMMON = ["code128", "qrcode", "ean13", "upca", "datamatrix", "code39", "ean8", "itf14", "gs1-128", "pdf417"];
 
 function load(): Label {
@@ -50,7 +53,7 @@ async function readPicture(file: File): Promise<{ src: string; ratio: number }> 
 }
 
 export function Designer({ language }: { language: string }) {
-  const t = (key: DesignKey, detail = "") => designText(language, key, detail);
+  const t = (key: DesignKey, detail = "", limit = "") => designText(language, key, detail, limit);
   const [label, setLabel] = useState<Label>(load);
   const [selected, setSelected] = useState<string | null>(null);
   const [row, setRow] = useState(0);
@@ -60,6 +63,10 @@ export function Designer({ language }: { language: string }) {
   const [table, setTable] = useState("");
   const [room, setRoom] = useState(600);
   const [history, setHistory] = useState({ undo: 0, redo: 0 });
+  // Whether the size is being typed by hand. It starts so when the label is not one of the listed
+  // sizes, and stays so while typing even if the numbers pass through a listed one.
+  const [customSize, setCustomSize] = useState(() => !SIZES.some(([w, h]) => w === label.width && h === label.height));
+  const customWidth = useRef<HTMLInputElement>(null);
   const [stepNote, setStepNote] = useState(false);
   const [narrow, setNarrow] = useState(() => matchMedia("(max-width: 900px)").matches);
   useEffect(() => {
@@ -137,7 +144,7 @@ export function Designer({ language }: { language: string }) {
     const content = element.kind === "barcode" ? element.data : element.kind === "text" ? element.text.split("\n")[0] : "";
     return `${t(element.kind)} ${index + 1}${content ? `: ${content.slice(0, 40)}` : ""}`;
   };
-  const message = (issue: Issue) => t(issue.code, issue.detail);
+  const message = (issue: Issue) => t(issue.code, issue.detail, issue.limit);
 
   const update = (id: string, part: Partial<Element>, record = true) => {
     const next = { ...label, elements: label.elements.map((element) => (element.id === id ? ({ ...element, ...part } as Element) : element)) };
@@ -236,26 +243,54 @@ export function Designer({ language }: { language: string }) {
   };
 
   const svgFile = () => download(`${fileName(label)}.svg`, new Blob([view.svg], { type: "image/svg+xml" }));
-  const pngFile = async () => {
+  /** The label as the print head would lay it down: one pixel per dot, on white. */
+  const rasterize = async (svg: string) => {
+    const [width, height] = labelDots(label.width, label.height, label.dpi);
+    const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
     try {
-      const url = URL.createObjectURL(new Blob([view.svg], { type: "image/svg+xml" }));
       const image = new Image();
       await new Promise<void>((resolve, reject) => {
         image.onload = () => resolve();
-        image.onerror = () => reject(Error("PNG"));
+        image.onerror = () => reject(Error("image"));
         image.src = url;
       });
       const canvas = document.createElement("canvas");
-      canvas.width = Math.round((label.width / 25.4) * label.dpi);
-      canvas.height = Math.round((label.height / 25.4) * label.dpi);
-      const context = canvas.getContext("2d")!;
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext("2d", { willReadFrequently: true })!;
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, width, height);
       context.imageSmoothingEnabled = false;
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      // Drawn at the label's exact size in dots, not the canvas's rounded one, so that a dot stays a dot.
+      context.drawImage(image, 0, 0, label.width * dotsPerMm(label.dpi), label.height * dotsPerMm(label.dpi));
+      return canvas;
+    } finally {
       URL.revokeObjectURL(url);
+    }
+  };
+  const pngFile = async () => {
+    try {
+      const canvas = await rasterize(view.svg);
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
       if (blob) download(`${fileName(label)}.png`, blob);
     } catch (error) {
       explain(error);
+    }
+  };
+  /** Every label of the job as ZPL, gathered into requests; refuses if any barcode could not be drawn. */
+  const zpl = async () => {
+    const notice = (text: string) => Object.assign(Error(text), { name: "DesignNotice" });
+    const labels: string[] = [];
+    for (let index = 0; index < labelCount(label); index++) {
+      const drawn = renderLabel(label, index);
+      if (drawn.issues.some((issue) => issue.code === "tooSmall" || issue.code === "encode")) throw notice(t("sendBlocked", String(index + 1)));
+      const canvas = await rasterize(drawn.svg);
+      labels.push(bitmapZpl(canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height, label.dpi));
+    }
+    try {
+      return zplJobs(labels);
+    } catch {
+      throw notice(t("sendTooLarge"));
     }
   };
   const print = () => {
@@ -273,12 +308,14 @@ export function Designer({ language }: { language: string }) {
   };
 
   const size = SIZES.findIndex(([w, h]) => w === label.width && h === label.height);
+  // An undo or an opened file can bring a size that is not listed without anyone choosing "custom".
+  const custom = customSize || size < 0;
   const types = [...COMMON.map((id) => catalog.find((type) => type.id === id)!).filter(Boolean), ...catalog.filter((type) => !COMMON.includes(type.id))];
   const fittedModule = (element: BarcodeElement) => {
     try {
       const turned = element.rotation === 90 || element.rotation === 270;
-      const drawn = fitBarcode(element, fill(element.data, label, shown), label.dpi, turned ? element.h : element.w, turned ? element.w : element.h);
-      return drawn === "tooSmall" ? "—" : `${drawn.module.toFixed(3)} mm = ${Math.round(drawn.module / (25.4 / label.dpi))} ${t("dots")} (${label.dpi} dpi)`;
+      const drawn = fitBarcode(element, fill(element.data, label, shown), printDpi(label.dpi), turned ? element.h : element.w, turned ? element.w : element.h);
+      return drawn === "tooSmall" ? "—" : `${drawn.module.toFixed(3)} mm = ${Math.round(drawn.module * dotsPerMm(label.dpi))} ${t("dots")} (${label.dpi} dpi)`;
     } catch {
       return "—";
     }
@@ -408,6 +445,8 @@ export function Designer({ language }: { language: string }) {
               </ul>
             </div>
           )}
+          <PrinterPanel language={language} count={labelCount(label)} prepare={zpl}
+            summary={t("sendSummary", String(label.dpi), `${label.width} × ${label.height}`)} />
           <div className="ds-export">
             <h2>{t("export")}</h2>
             <div className="hm-row ds-buttons">
@@ -512,23 +551,38 @@ export function Designer({ language }: { language: string }) {
             <div className="ds-fields">
               <label>{t("name")}<input value={label.name} maxLength={120} onChange={(event) => change({ ...label, name: event.target.value })} /></label>
               <label>{t("size")}
-                <select value={size} data-testid="design-size" onChange={(event) => {
+                <select value={custom ? "custom" : String(size)} data-testid="design-size" onChange={(event) => {
+                  if (event.target.value === "custom") {
+                    setCustomSize(true);
+                    // The fields appear with this render; go to the first once they are there.
+                    setTimeout(() => { customWidth.current?.focus(); customWidth.current?.select(); });
+                    return;
+                  }
                   const chosen = SIZES[Number(event.target.value)];
+                  setCustomSize(false);
                   if (chosen) change({ ...label, width: chosen[0], height: chosen[1] });
                 }}>
                   {SIZES.map(([w, h], index) => <option key={index} value={index}>{w} × {h} mm</option>)}
-                  <option value={-1}>{t("custom")}</option>
+                  <option value="custom">{t("custom")}</option>
                 </select>
               </label>
-              <div className="ds-four">
-                <label>{t("width")}{number(label.width, (width) => change({ ...label, width }), LIMITS.side[0], LIMITS.side[1])}</label>
-                <label>{t("height")}{number(label.height, (height) => change({ ...label, height }), LIMITS.side[0], LIMITS.side[1])}</label>
-                <label>{t("dpi")}
-                  <select value={label.dpi} data-testid="design-dpi" onChange={(event) => change({ ...label, dpi: Number(event.target.value) as Dpi })}>
-                    {DPIS.map((dpi) => <option key={dpi} value={dpi}>{dpi} dpi</option>)}
-                  </select>
-                </label>
-              </div>
+              {custom && (
+                <div className="ds-four" data-testid="design-custom-size">
+                  <label>{t("width")}
+                    <input ref={customWidth} type="number" inputMode="decimal" value={label.width} min={LIMITS.side[0]} max={LIMITS.side[1]} step={0.5}
+                      onChange={(event) => {
+                        const next = Number(event.target.value);
+                        if (event.target.value !== "" && Number.isFinite(next) && next >= LIMITS.side[0] && next <= LIMITS.side[1]) change({ ...label, width: next });
+                      }} />
+                  </label>
+                  <label>{t("height")}{number(label.height, (height) => change({ ...label, height }), LIMITS.side[0], LIMITS.side[1])}</label>
+                </div>
+              )}
+              <label>{t("dpi")}
+                <select value={label.dpi} data-testid="design-dpi" onChange={(event) => change({ ...label, dpi: Number(event.target.value) as Dpi })}>
+                  {DPIS.map((dpi) => <option key={dpi} value={dpi}>{dpi} dpi</option>)}
+                </select>
+              </label>
               <p className="hm-hint">{t("dpiHelp")}</p>
             </div>
           </section>

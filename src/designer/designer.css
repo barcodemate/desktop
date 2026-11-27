@@ -209,3 +209,59 @@
     position: static;
   }
 }
+
+/* The connected printer, above the other ways out. */
+.ds-printer {
+  display: grid;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--hm-line);
+}
+.ds-printer h2 {
+  font-size: 15px;
+}
+.ds-printer > button {
+  justify-self: start;
+}
+.ds-root .ds-printer-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 14px;
+}
+.ds-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #b9c2bc;
+}
+.ds-printer-status[data-reach="reachable"] .ds-dot,
+.ds-printer-status[data-reach="zebra"] .ds-dot {
+  background: #1c8a4b;
+}
+.ds-printer-status[data-reach="unreachable"] .ds-dot,
+.ds-printer-status[data-reach="invalid"] .ds-dot {
+  background: #b42318;
+}
+.ds-printer-status[data-reach="checking"] .ds-dot {
+  background: #d49a1b;
+}
+.ds-confirm {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid #c9d6f5;
+  border-radius: 10px;
+  background: #f5f8ff;
+}
+.ds-root .ds-confirm p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.ds-export {
+  padding-top: 14px;
+  border-top: 1px solid var(--hm-line);
+}

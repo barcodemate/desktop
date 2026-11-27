@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  DesignError, FINE, fill, fitBarcode, labelCount, labelDocument, move, newElement, newLabel, renderLabel, resize, restack, snapLines, tableFrom, unknownFields, validateLabel,
+  DesignError, FINE, RETAIL, fill, fitBarcode, dotsPerMm, labelCount, labelDocument, leastModule, move, printDpi, newElement, newLabel, renderLabel, resize, restack, snapLines, tableFrom, unknownFields, validateLabel,
   type BarcodeElement, type Label, type TextElement,
 } from "../src/designer/core";
+import { bitmapZpl, labelDots, zplJobs } from "../src/designer/zpl";
 
 const barcode = (label: Label) => label.elements.find((e) => e.kind === "barcode") as BarcodeElement;
 
@@ -67,8 +68,9 @@ test("a very fine barcode and content the format cannot hold are both reported",
   barcode(label).w = 22;
   const fine = renderLabel(label).issues;
   assert.equal(fine.length, 1);
-  assert.equal(fine[0].code, "fine");
-  assert.ok(Number(fine[0].detail) < FINE.linear);
+  assert.equal(fine[0].code, "fineBar");
+  assert.ok(Number(fine[0].detail) < FINE.bar);
+  assert.equal(fine[0].limit, "0.190");
   const bad = newLabel();
   Object.assign(barcode(bad), { type: "ean13", data: "not digits" });
   const [issue] = renderLabel(bad).issues;
@@ -190,4 +192,81 @@ test("one step in the stack passes the nearest element it overlaps, not whatever
   assert.equal(restack(under, id, "backward"), under);
   assert.deepEqual(order(restack(label, label.elements[2].id, "backward")), ["text:Batch", "text:Produ", "barcode", "image"]);
   assert.equal(restack(label, "nope", "front"), label);
+});
+
+test("each kind of code has its own smallest size: bars, squares, and the retail standard", () => {
+  assert.deepEqual(leastModule("code128"), { limit: FINE.bar, code: "fineBar" });
+  assert.deepEqual(leastModule("pdf417"), { limit: FINE.bar, code: "fineBar" });
+  assert.deepEqual(leastModule("qrcode"), { limit: FINE.square, code: "fineModule" });
+  assert.deepEqual(leastModule("datamatrix"), { limit: FINE.square, code: "fineModule" });
+  for (const type of ["ean13", "ean8", "upca", "upce", "isbn", "ean13composite"]) assert.deepEqual(leastModule(type), { limit: RETAIL.least, code: "belowRetail" }, type);
+  for (const type of ["ean14", "itf14", "ean2", "gs1-128"]) assert.equal(leastModule(type).code, "fineBar", type);
+
+  // EAN-13 on a 12 dot head: three dots is 0.25 mm, under the standard's 0.264; four dots is 0.333 and fine.
+  const label = newLabel();
+  Object.assign(barcode(label), { type: "ean13", data: "5901234123457", x: 0, w: 35, h: 20 });
+  const seen = new Map<string, string>();
+  for (let w = 20; w <= 60; w += 1) {
+    barcode(label).w = w;
+    const drawn = fitBarcode(barcode(label), "5901234123457", printDpi(300), w, 20);
+    if (drawn === "tooSmall") continue;
+    const issues = renderLabel(label).issues;
+    seen.set(drawn.module.toFixed(3), issues.map((issue) => `${issue.code} ${issue.detail} ${issue.limit}`).join());
+  }
+  assert.deepEqual(Object.fromEntries(seen), { "0.167": "belowRetail 0.167 0.264", "0.250": "belowRetail 0.250 0.264", "0.333": "", "0.417": "", "0.500": "" });
+  // The same three dots of Code 128 are over its 0.19 and say nothing.
+  Object.assign(barcode(label), { type: "code128", data: "AB12", w: 30 });
+  assert.deepEqual(renderLabel(label).issues, []);
+  // A QR code of 0.169 mm squares is reported as squares, with its own limit.
+  Object.assign(barcode(label), { type: "qrcode", data: "https://barcodemate.com/", w: 6, h: 6 });
+  const [square] = renderLabel(label).issues;
+  assert.deepEqual([square.code, square.limit], ["fineModule", "0.250"]);
+});
+
+test("bars are sized and placed on the head's real dots: 8, 12 and 24 to the millimetre", () => {
+  assert.deepEqual([203, 300, 600].map((dpi) => dotsPerMm(dpi as 203)), [8, 12, 24]);
+  assert.ok(Math.abs(printDpi(300) - 304.8) < 1e-9);
+  for (const dpi of [203, 300, 600] as const)
+    for (const rotation of [0, 90, 180, 270] as const) {
+      const label = newLabel();
+      label.dpi = dpi;
+      const code = barcode(label);
+      // An awkward position and size on purpose.
+      Object.assign(code, rotation % 180 ? { x: 21.37, y: 3.13, w: 18.4, h: 33.3, rotation } : { x: 3.13, y: 11.37, w: 53.3, h: 18.4, rotation });
+      const { svg, issues } = renderLabel(label);
+      assert.deepEqual(issues.filter((issue) => issue.code === "tooSmall" || issue.code === "encode"), [], `${dpi} ${rotation}`);
+      const placed = new RegExp(`translate\\(([\\d.]+) ([\\d.]+)\\) rotate\\(${rotation}\\)"><svg width="([\\d.]+)" height="([\\d.]+)"`).exec(svg)!;
+      for (const value of placed.slice(1).map(Number)) {
+        const inDots = value * dotsPerMm(dpi);
+        assert.ok(Math.abs(inDots - Math.round(inDots)) < 1e-3, `${dpi} dpi, ${rotation}°: ${value} mm is ${inDots} dots`);
+      }
+      const drawn = fitBarcode(code, code.data, printDpi(dpi), rotation % 180 ? code.h : code.w, rotation % 180 ? code.w : code.h);
+      assert.notEqual(drawn, "tooSmall");
+      if (drawn !== "tooSmall") assert.ok(Math.abs(drawn.module * dotsPerMm(dpi) - Math.round(drawn.module * dotsPerMm(dpi))) < 1e-6);
+    }
+});
+
+test("a label becomes a Zebra graphic one dot per pixel, and long jobs are split into requests", () => {
+  assert.deepEqual(labelDots(60, 40, 300), [720, 480]);
+  assert.deepEqual(labelDots(100, 150, 203), [800, 1200]);
+  // 10 by 2 dots: the first row black from the third dot to the tenth, the second row white but for a transparent black dot.
+  const pixels = new Uint8ClampedArray(10 * 2 * 4).fill(255);
+  for (let column = 2; column < 10; column++) pixels.set([0, 0, 0, 255], column * 4);
+  pixels.set([0, 0, 0, 0], (10 + 4) * 4);
+  assert.equal(bitmapZpl(pixels, 10, 2, 300), "^XA\n^MUD,300,300\n^PW10\n^LL2\n^LS0\n^LT0\n^LH0,0\n^FO0,0^GFA,4,4,2,3FC00000^FS\n^PQ1^XZ\n");
+  assert.match(bitmapZpl(pixels, 10, 2, 203), /\^MUD,200,200\n/);
+  assert.match(bitmapZpl(pixels, 10, 2, 600), /\^MUD,300,300\n/);
+  assert.throws(() => bitmapZpl(pixels, 11, 2, 300));
+  // A tall label goes as strips of at most 99,999 bytes.
+  const tall = bitmapZpl(new Uint8ClampedArray(2400 * 3600 * 4).fill(255), 2400, 3600, 600);
+  const strips = [...tall.matchAll(/\^FO0,(\d+)\^GFA,(\d+),/g)].map((match) => [Number(match[1]), Number(match[2])]);
+  assert.equal(strips.length, 11);
+  assert.ok(strips.every(([, bytes]) => bytes <= 99999));
+  assert.equal(strips.reduce((sum, [, bytes]) => sum + bytes, 0), 300 * 3600);
+  assert.deepEqual(strips.map(([top]) => top).slice(0, 3), [0, 333, 666]);
+
+  const one = "^XA\n" + "0".repeat(90) + "^PQ1^XZ\n";
+  assert.deepEqual(zplJobs([one, one, one, one, one], 250).map((job) => job.length / one.length), [2, 2, 1]);
+  assert.deepEqual(zplJobs([]), []);
+  assert.throws(() => zplJobs([one], 50));
 });
