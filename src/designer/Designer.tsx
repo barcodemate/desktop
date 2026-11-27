@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { parseTable } from "../core/batch";
 import { catalog } from "../core/model";
 import {
-  DPIS, DesignError, LIMITS, dotsPerMm, fitBarcode, freeSpot, fill, labelCount, labelDocument, move, newElement, newId, newLabel, printDpi, renderLabel, resize, restack, snapLines, tableFrom, validateLabel,
+  DPIS, DesignError, LIMITS, dotsPerMm, fitBarcode, freeSpot, leastModule, fill, labelCount, labelDocument, move, newElement, newId, newLabel, printDpi, renderLabel, resize, restack, snapLines, tableFrom, validateLabel,
   type BarcodeElement, type Dpi, type Element, type Handle, type Issue, type Kind, type Label, type Rotation, type ShapeElement, type Stack, type TextElement,
 } from "./core";
 import { designText, type DesignKey } from "./i18n";
@@ -68,6 +68,8 @@ export function Designer({ language }: { language: string }) {
   const [customSize, setCustomSize] = useState(() => !SIZES.some(([w, h]) => w === label.width && h === label.height));
   const customWidth = useRef<HTMLInputElement>(null);
   const [stepNote, setStepNote] = useState(false);
+  /** Which kind of code the note is about: the one last resized. Bars and squares are explained in their own words. */
+  const [noteMatrix, setNoteMatrix] = useState(false);
   const [narrow, setNarrow] = useState(() => matchMedia("(max-width: 900px)").matches);
   useEffect(() => {
     const query = matchMedia("(max-width: 900px)");
@@ -77,7 +79,8 @@ export function Designer({ language }: { language: string }) {
   }, []);
   const noteWanted = useRef(true);
   /** Resizing a barcode does not look like resizing anything else; say why when it happens. */
-  const explainSteps = () => {
+  const explainSteps = (type: string) => {
+    setNoteMatrix(leastModule(type).code === "fineModule");
     if (!noteWanted.current) return;
     try {
       if (localStorage.getItem(STEP_NOTE) === "off") {
@@ -203,7 +206,7 @@ export function Designer({ language }: { language: string }) {
     if (!active.moved) {
       active.moved = true;
       remember();
-      if (active.handle && active.box.kind === "barcode") explainSteps();
+      if (active.handle && active.box.kind === "barcode") explainSteps(active.box.type);
     }
     const lines = event.altKey ? null : active.lines, reach = 6 / scale;
     const next = active.handle ? resize(active.box, active.handle, dx, dy, lines, reach) : move(active.box, dx, dy, lines, reach);
@@ -332,11 +335,14 @@ export function Designer({ language }: { language: string }) {
 
   // Beside the label where there is a second column, straight under it where there is not:
   // near the resizing either way, and never on top of it.
+  // While a code is selected the note speaks of that one, so it follows a change of format
+  // or of selection; with nothing selected it stays on the kind last resized.
+  const aboutMatrix = current?.kind === "barcode" ? leastModule(current.type).code === "fineModule" : noteMatrix;
   const stepNoteBox = stepNote && (
             <div className="ds-step-note" role="dialog" aria-labelledby="ds-step-title" data-testid="design-step-note">
-              <h2 id="ds-step-title">{t("stepTitle")}</h2>
-              <p>{t("stepBody")}</p>
-              {current?.kind === "barcode" && <p><strong>{t("stepNow", fittedModule(current))}</strong></p>}
+              <h2 id="ds-step-title">{t(aboutMatrix ? "stepTitleMatrix" : "stepTitle")}</h2>
+              <p>{t(aboutMatrix ? "stepBodyMatrix" : "stepBody")}</p>
+              {current?.kind === "barcode" && <p><strong>{t(aboutMatrix ? "stepNowMatrix" : "stepNow", fittedModule(current))}</strong></p>}
               <div className="hm-row ds-buttons">
                 <button className="hm-primary" data-testid="design-step-never" onClick={() => {
                   noteWanted.current = false;
@@ -478,8 +484,8 @@ export function Designer({ language }: { language: string }) {
                 <div className="ds-four">
                   <label>{t("x")}{number(current.x, (x) => update(current.id, { x }), -500, 1000)}</label>
                   <label>{t("y")}{number(current.y, (y) => update(current.id, { y }), -500, 1000)}</label>
-                  <label>{t("w")}{number(current.w, (w) => { update(current.id, { w }); if (current.kind === "barcode") explainSteps(); }, 2, 500)}</label>
-                  <label>{t("h")}{number(current.h, (h) => { update(current.id, { h }); if (current.kind === "barcode") explainSteps(); }, 2, 500)}</label>
+                  <label>{t("w")}{number(current.w, (w) => { update(current.id, { w }); if (current.kind === "barcode") explainSteps(current.type); }, 2, 500)}</label>
+                  <label>{t("h")}{number(current.h, (h) => { update(current.id, { h }); if (current.kind === "barcode") explainSteps(current.type); }, 2, 500)}</label>
                 </div>
                 {current.kind === "barcode" && (
                   <>
@@ -498,7 +504,7 @@ export function Designer({ language }: { language: string }) {
                     {!catalog.find((type) => type.id === current.type)?.twoDimensional && (
                       <label className="hm-check"><input type="checkbox" checked={current.showText} onChange={(event) => update(current.id, { showText: event.target.checked })} />{t("showText")}</label>
                     )}
-                    <p className="hm-hint" data-testid="design-module">{t("module")}: {fittedModule(current)}</p>
+                    <p className="hm-hint" data-testid="design-module">{t(leastModule(current.type).code === "fineModule" ? "moduleMatrix" : "module")}: {fittedModule(current)}</p>
                   </>
                 )}
                 {current.kind === "text" && (
