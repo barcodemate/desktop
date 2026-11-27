@@ -31,6 +31,17 @@ function savedAddress() {
   }
 }
 
+// Every browser on iPhone and iPad runs on WebKit, which refuses requests from
+// an HTTPS page to an HTTP address and has no permission prompt to allow them.
+// iPadOS reports itself as a Mac, so touch support tells the two apart.
+function appleTouchDevice() {
+  if (typeof navigator === "undefined") return false;
+  return (
+    /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+  );
+}
+
 export function WebZebraPrinter({
   language,
   project,
@@ -54,6 +65,7 @@ export function WebZebraPrinter({
   const checkTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeCheck = useRef<AbortController | null>(null);
   const reasonId = useId();
+  const [apple] = useState(appleTouchDevice);
   const key = `${address.host.trim()}:${address.port}`;
   const current = check?.key === key ? check : null;
   let url = "";
@@ -78,7 +90,9 @@ export function WebZebraPrinter({
         ? "httpChecking"
         : current.ok
           ? "httpReachable"
-          : "httpCheckFailed";
+          : apple
+            ? "httpAppleBlocked"
+            : "httpCheckFailed";
   const blockedReason: WarehouseKey | null =
     !url || !current?.ok
       ? status
@@ -206,6 +220,11 @@ export function WebZebraPrinter({
       }
     >
       <h2>{t("httpTitle")}</h2>
+      {apple && !current?.ok && status !== "httpAppleBlocked" && (
+        <p className="wh-error" data-testid="apple-blocked">
+          {t("httpAppleBlocked")}
+        </p>
+      )}
       <p className="wh-check-status" role="status">
         {t(status)}
       </p>
@@ -237,7 +256,9 @@ export function WebZebraPrinter({
           </a>
         )}
       </div>
-      <p className="hm-hint">{t("httpCheckHelp")}</p>
+      {(!apple || current?.ok) && (
+        <p className="hm-hint">{t("httpCheckHelp")}</p>
+      )}
       <div className="wh-http-body">
       <div>
       {url && (
