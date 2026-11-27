@@ -190,8 +190,8 @@ export const newId = (taken: Iterable<string>): string => {
 export function newElement(label: Label, kind: Kind, image = ""): Element {
   const id = newId(label.elements.map((element) => element.id));
   const place = (w: number, h: number) => {
-    const width = Math.min(w, label.width), height = Math.min(h, label.height);
-    return { id, w: round(width), h: round(height), x: round((label.width - width) / 2), y: round((label.height - height) / 2), rotation: 0 as Rotation };
+    const width = round(Math.min(w, label.width)), height = round(Math.min(h, label.height));
+    return { id, w: width, h: height, ...freeSpot(label, width, height), rotation: 0 as Rotation };
   };
   switch (kind) {
     case "barcode": return { ...place(label.width * 0.8, label.height * 0.4), kind, type: "code128", data: "MATE-2026-001", showText: true };
@@ -200,6 +200,34 @@ export function newElement(label: Label, kind: Kind, image = ""): Element {
     case "rect": return { ...place(label.width * 0.5, label.height * 0.4), kind, stroke: 0.4, color: "#000000" };
     case "line": return { ...place(label.width * 0.8, 3), kind, stroke: 0.4, color: "#000000" };
   }
+}
+
+/**
+ * Where a new element goes. The middle of the label if nothing is there; else
+ * the clear spot nearest the middle. Dropped straight onto an element of the
+ * same look it would be invisible: one more barcode on top of the same barcode,
+ * and deleting it would seem to do nothing. With no clear spot anywhere it is
+ * stepped away from whatever sits at the same place, so it at least shows.
+ */
+export function freeSpot(label: Label, width: number, height: number): { x: number; y: number } {
+  const centre = { x: (label.width - width) / 2, y: (label.height - height) / 2 };
+  const overlaps = (x: number, y: number) => label.elements.some((other) => other.x < x + width && x < other.x + other.w && other.y < y + height && y < other.y + other.h);
+  let best: { x: number; y: number } | null = null, nearest = Infinity;
+  for (let y = 0; y <= label.height - height + 1e-9; y += 1)
+    for (let x = 0; x <= label.width - width + 1e-9; x += 1) {
+      const distance = Math.hypot(x - centre.x, y - centre.y);
+      if (distance < nearest && !overlaps(x, y)) {
+        best = { x, y };
+        nearest = distance;
+      }
+    }
+  if (best) return { x: round(best.x), y: round(best.y) };
+  let { x, y } = centre;
+  for (let step = 0; step < 40 && label.elements.some((other) => Math.abs(other.x - x) < 1.5 && Math.abs(other.y - y) < 1.5); step++) {
+    x += 3;
+    y += 3;
+  }
+  return { x: round(x), y: round(y) };
 }
 
 export function newLabel(): Label {

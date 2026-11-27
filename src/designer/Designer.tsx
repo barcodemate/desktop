@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { parseTable } from "../core/batch";
 import { catalog } from "../core/model";
 import {
-  DPIS, DesignError, LIMITS, dotsPerMm, fitBarcode, fill, labelCount, labelDocument, move, newElement, newId, newLabel, printDpi, renderLabel, resize, restack, snapLines, tableFrom, validateLabel,
+  DPIS, DesignError, LIMITS, dotsPerMm, fitBarcode, freeSpot, fill, labelCount, labelDocument, move, newElement, newId, newLabel, printDpi, renderLabel, resize, restack, snapLines, tableFrom, validateLabel,
   type BarcodeElement, type Dpi, type Element, type Handle, type Issue, type Kind, type Label, type Rotation, type ShapeElement, type Stack, type TextElement,
 } from "./core";
 import { designText, type DesignKey } from "./i18n";
@@ -157,8 +157,7 @@ export function Designer({ language }: { language: string }) {
     if (image) {
       const w = Math.min(label.width * 0.4, label.height * 0.6 * image.ratio);
       element = { ...element, w: Math.round(w * 2) / 2, h: Math.round((w / image.ratio) * 2) / 2 };
-      element.x = Math.round((label.width - element.w)) / 2;
-      element.y = Math.round((label.height - element.h)) / 2;
+      Object.assign(element, freeSpot(label, element.w, element.h));
     }
     change({ ...label, elements: [...label.elements, element] });
     setSelected(element.id);
@@ -169,7 +168,10 @@ export function Designer({ language }: { language: string }) {
   };
   const duplicate = (element: Element) => {
     if (label.elements.length >= LIMITS.elements) return explain(new DesignError("tooManyElements"));
-    const copy = { ...element, id: newId(label.elements.map((other) => other.id)), x: element.x + 2, y: element.y + 2 };
+    // Stepped aside far enough to be seen as a second thing, and not onto an earlier copy.
+    let at = { x: element.x + 3, y: element.y + 3 };
+    while (label.elements.some((other) => Math.abs(other.x - at.x) < 1.5 && Math.abs(other.y - at.y) < 1.5)) at = { x: at.x + 3, y: at.y + 3 };
+    const copy = { ...element, id: newId(label.elements.map((other) => other.id)), ...at };
     change({ ...label, elements: [...label.elements, copy] });
     setSelected(copy.id);
   };
@@ -463,6 +465,7 @@ export function Designer({ language }: { language: string }) {
           <section className="hm-panel" data-testid="design-properties">
             <h2>{t("selected")}</h2>
             {!current && <p className="hm-hint">{t("nothing")}</p>}
+            {current && <p className="ds-which" data-testid="design-which">{describe(current, label.elements.indexOf(current))}</p>}
             {current && (
               <div className="ds-fields">
                 <div className="ds-four">

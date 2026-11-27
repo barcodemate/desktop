@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  DesignError, FINE, RETAIL, fill, fitBarcode, dotsPerMm, labelCount, labelDocument, leastModule, move, printDpi, newElement, newLabel, renderLabel, resize, restack, snapLines, tableFrom, unknownFields, validateLabel,
+  DesignError, FINE, RETAIL, fill, freeSpot, fitBarcode, dotsPerMm, labelCount, labelDocument, leastModule, move, printDpi, newElement, newLabel, renderLabel, resize, restack, snapLines, tableFrom, unknownFields, validateLabel,
   type BarcodeElement, type Label, type TextElement,
 } from "../src/designer/core";
 import { bitmapZpl, labelDots, zplJobs } from "../src/designer/zpl";
@@ -269,4 +269,26 @@ test("a label becomes a Zebra graphic one dot per pixel, and long jobs are split
   assert.deepEqual(zplJobs([one, one, one, one, one], 250).map((job) => job.length / one.length), [2, 2, 1]);
   assert.deepEqual(zplJobs([]), []);
   assert.throws(() => zplJobs([one], 50));
+});
+
+test("a new element never lands hidden on top of another: a clear spot, or a visible step aside", () => {
+  // The starting label is full down the middle, so a second barcode cannot sit clear of everything;
+  // it must at least not coincide with the one already there, or adding and deleting it would show nothing.
+  const label = newLabel();
+  const first = barcode(label);
+  const second = newElement(label, "barcode");
+  assert.ok(Math.abs(second.x - first.x) >= 1.5 || Math.abs(second.y - first.y) >= 1.5, `${second.x},${second.y} against ${first.x},${first.y}`);
+  label.elements.push(second);
+  const third = newElement(label, "barcode");
+  for (const other of label.elements) assert.ok(Math.abs(third.x - other.x) >= 1.5 || Math.abs(third.y - other.y) >= 1.5);
+
+  // Where there is room, it takes the clear spot nearest the middle and overlaps nothing.
+  const roomy: Label = { ...newLabel(), width: 100, height: 100, elements: [] };
+  assert.deepEqual(freeSpot(roomy, 20, 10), { x: 40, y: 45 });
+  roomy.elements.push({ ...newElement(roomy, "rect"), x: 30, y: 40, w: 40, h: 20 });
+  const spot = freeSpot(roomy, 20, 10);
+  assert.ok(spot.y + 10 <= 40 || spot.y >= 60 || spot.x + 20 <= 30 || spot.x >= 70, JSON.stringify(spot));
+  assert.ok(Math.hypot(spot.x - 40, spot.y - 45) <= 15.01, JSON.stringify(spot));
+  // An empty label still gets it dead centre.
+  assert.deepEqual(freeSpot({ ...roomy, elements: [] }, 100, 100), { x: 0, y: 0 });
 });
