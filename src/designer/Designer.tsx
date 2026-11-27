@@ -12,6 +12,8 @@ import { bitmapZpl, labelDots, zplJobs } from "./zpl";
 const STORE = "barcodemate.design.v1";
 /** Set once someone has read why barcodes resize in steps and asked not to be told again. */
 const STEP_NOTE = "barcodemate.design.stepNote";
+/** Marks clipboard text as one of this editor's elements. */
+const CLIP = "barcodemate-design-element";
 const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 // 102 by 152 is the 4 by 6 inch shipping label, which is sold under both that name and 100 by 150.
 const SIZES: [number, number][] = [[40, 30], [50, 30], [60, 40], [70, 50], [100, 50], [100, 100], [100, 150], [102, 152]];
@@ -178,14 +180,48 @@ export function Designer({ language }: { language: string }) {
     change({ ...label, elements: label.elements.filter((element) => element.id !== id) });
     setSelected(null);
   };
+  /** Adds a copy of an element, stepped aside far enough to be seen as a second thing and not onto an earlier copy. */
   const duplicate = (element: Element) => {
     if (label.elements.length >= LIMITS.elements) return explain(new DesignError("tooManyElements"));
-    // Stepped aside far enough to be seen as a second thing, and not onto an earlier copy.
     let at = { x: element.x + 3, y: element.y + 3 };
     while (label.elements.some((other) => Math.abs(other.x - at.x) < 1.5 && Math.abs(other.y - at.y) < 1.5)) at = { x: at.x + 3, y: at.y + 3 };
     const copy = { ...element, id: newId(label.elements.map((other) => other.id)), ...at };
     change({ ...label, elements: [...label.elements, copy] });
     setSelected(copy.id);
+    // The keyboard follows the copy, so that the arrow keys move it and another paste steps on from it.
+    setTimeout(() => stage.current?.querySelector<HTMLElement>(`[data-element="${copy.id}"]`)?.focus());
+  };
+
+  // Copy, cut and paste. The element travels as text on the system clipboard, so it
+  // can be pasted into another tab's layout as well; in a field the keys keep their usual meaning.
+  const typing = (target: EventTarget) => /^(INPUT|TEXTAREA|SELECT)$/.test((target as HTMLElement).tagName);
+  const copyOut = (event: React.ClipboardEvent, cut: boolean) => {
+    if (!current || typing(event.target)) return;
+    event.preventDefault();
+    event.clipboardData.setData("text/plain", JSON.stringify({ [CLIP]: current }));
+    if (cut) remove(current.id);
+  };
+  const pasteIn = async (event: React.ClipboardEvent) => {
+    if (typing(event.target)) return;
+    const picture = [...event.clipboardData.files].find((file) => file.type.startsWith("image/"));
+    const text = event.clipboardData.getData("text/plain");
+    let copied: unknown;
+    try {
+      copied = (JSON.parse(text) as Record<string, unknown>)[CLIP];
+    } catch {
+      // Not ours.
+    }
+    if (!copied && !picture) return;
+    event.preventDefault();
+    try {
+      if (copied) {
+        // Checked like anything else that comes from outside, by way of a label that holds only it.
+        const [element] = validateLabel({ ...newLabel(), elements: [{ ...(copied as object), id: "pasted" }] }).elements;
+        duplicate(element);
+      } else add("image", await readPicture(picture!));
+    } catch (error) {
+      explain(error instanceof DesignError ? error : new DesignError("invalid"));
+    }
   };
   const stack = (id: string, to: Stack) => {
     const next = restack(label, id, to);
@@ -357,7 +393,7 @@ export function Designer({ language }: { language: string }) {
   );
 
   return (
-    <div className="hm-root ds-root" onKeyDown={shortcuts}>
+    <div className="hm-root ds-root" onKeyDown={shortcuts} onCopy={(event) => copyOut(event, false)} onCut={(event) => copyOut(event, true)} onPaste={(event) => void pasteIn(event)}>
       <div className="hm-heading">
         <div>
           <h1>{t("title")}</h1>
