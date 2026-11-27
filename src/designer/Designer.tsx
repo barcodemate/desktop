@@ -145,7 +145,13 @@ export function Designer({ language }: { language: string }) {
     setNotice(error instanceof DesignError ? t(error.code) : error instanceof Error ? error.message : String(error));
 
   const [library, setLibrary] = useState<Library>(loadLibrary);
-  const [ask, setAsk] = useState<{ kind: "switch"; to: string } | { kind: "delete" } | null>(null);
+  const [ask, setAsk] = useState<{ kind: "switch"; to: string } | { kind: "delete" } | { kind: "name"; copy: boolean; then?: string } | null>(null);
+  const [naming, setNaming] = useState("");
+  /** A new entry in the list is named by the person saving it, not by whatever the label happened to be called. */
+  const askName = (copy: boolean, then?: string) => {
+    setNaming(label.name);
+    setAsk({ kind: "name", copy, then });
+  };
   const kept = library.items.find((item) => item.id === library.current);
   const modified = useMemo(() => !kept || !same(label, kept.label), [label, kept]);
   const storeLibrary = (next: Library) => {
@@ -165,13 +171,13 @@ export function Designer({ language }: { language: string }) {
     if (!taken.has(base)) return base;
     for (let n = 2; ; n++) if (!taken.has(`${base} ${n}`)) return `${base} ${n}`;
   };
-  const keep = (copy: boolean) => {
+  const keep = (copy: boolean, wanted = label.name) => {
     const id = !copy && kept ? kept.id : newId(library.items.map((item) => item.id));
     if ((!kept || copy) && library.items.length >= LIBRARY_MOST) {
       setNotice(t("libraryFull"));
       return null;
     }
-    const name = freeName(label.name, id);
+    const name = freeName(wanted, id);
     const saved = validateLabel({ ...label, name });
     const items = library.items.some((item) => item.id === id)
       ? library.items.map((item) => (item.id === id ? { id, name, label: saved } : item))
@@ -488,13 +494,31 @@ export function Designer({ language }: { language: string }) {
                 {!kept && <option value="">{library.items.length ? t("notKept") : t("noneKept")}</option>}
                 {library.items.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
-              <button className={modified ? "hm-primary" : ""} disabled={!modified} data-testid="design-keep" onClick={() => keep(false)}>{t("keep")}</button>
-              {kept && <button data-testid="design-keep-copy" onClick={() => keep(true)}>{t("keepCopy")}</button>}
+              <button className={modified ? "hm-primary" : ""} disabled={!modified} data-testid="design-keep" onClick={() => (kept ? keep(false) : askName(false))}>{t("keep")}</button>
+              {kept && <button data-testid="design-keep-copy" onClick={() => askName(true)}>{t("keepCopy")}</button>}
               {kept && <button data-testid="design-forget" onClick={() => setAsk({ kind: "delete" })}>{t("forget")}</button>}
               {kept && modified && <span className="ds-modified" data-testid="design-modified">{t("modified")}</span>}
             </div>
           </div>
-          {ask && (
+          {ask?.kind === "name" && (
+            <form className="ds-ask" data-testid="design-name-ask" onSubmit={(event) => {
+              event.preventDefault();
+              if (!naming.trim()) return;
+              const next = keep(ask.copy, naming);
+              if (!next) return;
+              if (ask.then) openKept(ask.then, next);
+              else setAsk(null);
+            }}>
+              <label className="ds-name-field">
+                {t("nameAsk")}
+                <input autoFocus value={naming} maxLength={120} data-testid="design-name" onFocus={(event) => event.target.select()}
+                  onChange={(event) => setNaming(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") setAsk(null); }} />
+              </label>
+              <button type="submit" className="hm-primary" disabled={!naming.trim()} data-testid="design-name-save">{t("keep")}</button>
+              <button type="button" data-testid="design-name-cancel" onClick={() => setAsk(null)}>{t("cancel")}</button>
+            </form>
+          )}
+          {ask && ask.kind !== "name" && (
             <div className="ds-ask" role="alertdialog" aria-label={t("library")} data-testid="design-ask">
               <span>{ask.kind === "delete" ? `${t("forgetAsk")} ${kept?.name ?? ""}` : t("switchAsk")}</span>
               {ask.kind === "delete" ? (
@@ -504,7 +528,7 @@ export function Designer({ language }: { language: string }) {
                 }}>{t("forget")}</button>
               ) : (
                 <>
-                  <button className="hm-primary" data-testid="design-ask-keep" onClick={() => { const next = keep(false); if (next) openKept(ask.to, next); }}>{t("keepThenSwitch")}</button>
+                  <button className="hm-primary" data-testid="design-ask-keep" onClick={() => { if (!kept) return askName(false, ask.to); const next = keep(false); if (next) openKept(ask.to, next); }}>{t("keepThenSwitch")}</button>
                   <button data-testid="design-ask-drop" onClick={() => openKept(ask.to)}>{t("switchAnyway")}</button>
                 </>
               )}
