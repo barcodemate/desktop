@@ -33,8 +33,6 @@ export function PrinterPanel({ language, count, summary, prepare, single }: {
   const [address, setAddress] = useState(savedAddress);
   const [reach, setReach] = useState<Reach>("none");
   const [asking, setAsking] = useState(false);
-  /** The one row being asked about, or null for all of them. */
-  const [only, setOnly] = useState<number | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
@@ -87,17 +85,17 @@ export function PrinterPanel({ language, count, summary, prepare, single }: {
       setResult({ ok: false, text: t("printerFirst") });
       return;
     }
-    setResult(null);
-    setOnly(single.row);
-    setAsking(true);
+    // One label that the person is looking at, asked for by name: it goes straight out.
+    setAsking(false);
+    void send(single.row);
   }, [single?.ask]);
-  const send = async () => {
+  const send = async (only: number | null) => {
     setBusy(true);
     setResult(null);
     try {
       const jobs = await prepare(only ?? undefined);
       for (const job of jobs) await sendHttpPrinter(address, job);
-      setResult({ ok: true, text: t("sent", String(only === null ? count : 1)) });
+      setResult({ ok: true, text: only === null ? t("sent", String(count)) : t("sentOne", String(only + 1), String(count)) });
     } catch (error) {
       const known = error instanceof Error && error.name === "DesignNotice";
       setResult({ ok: false, text: known ? (error as Error).message : t("sendFailed") });
@@ -129,17 +127,16 @@ export function PrinterPanel({ language, count, summary, prepare, single }: {
       </div>
       <p className="hm-hint">{t("printerShared")}</p>
       {!asking && (
-        <button className="hm-primary" disabled={!connected || busy} data-testid="design-send" onClick={() => { setResult(null); setOnly(null); setAsking(true); }}>
+        <button className="hm-primary" disabled={!connected || busy} data-testid="design-send" onClick={() => { setResult(null); setAsking(true); }}>
           {t("send")}{count > 1 ? ` (${count})` : ""}
         </button>
       )}
       {asking && (
         <div className="ds-confirm" role="alertdialog" aria-label={t("send")} data-testid="design-send-confirm">
-          <p>{t("sendConfirm", `${url}/pstprnt`, String(only === null ? count : 1))}</p>
-          {only !== null && <p data-testid="design-send-which"><strong>{t("sendWhich", String(only + 1), String(count))}</strong></p>}
+          <p>{t("sendConfirm", `${url}/pstprnt`, String(count))}</p>
           <p className="hm-hint">{summary}</p>
           <div className="hm-row ds-buttons">
-            <button className="hm-primary" disabled={busy} data-testid="design-send-yes" onClick={() => void send()}>{t("sendYes")}</button>
+            <button className="hm-primary" disabled={busy} data-testid="design-send-yes" onClick={() => void send(null)}>{t("sendYes")}</button>
             <button disabled={busy} onClick={() => setAsking(false)}>{t("cancel")}</button>
           </div>
         </div>
