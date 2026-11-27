@@ -271,3 +271,7 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
+
+.ds-root .ds-caution {
+  color: #8a5a00;
+}

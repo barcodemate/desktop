@@ -33,6 +33,11 @@ export interface BarcodeElement extends Box {
   type: string;
   data: string;
   showText: boolean;
+  /**
+   * The blank margin kept around the code, in modules: on each side of a linear
+   * code, all round a matrix one. Absent means what the format calls for.
+   */
+  quiet?: number;
 }
 export interface TextElement extends Box {
   kind: "text";
@@ -52,6 +57,11 @@ export interface ShapeElement extends Box {
   /** Millimetres. */
   stroke: number;
   color: string;
+  /**
+   * A dashed outline: the length of each dash and of the space after it, in
+   * millimetres. Absent on a solid line, and in layouts saved before dashes existed.
+   */
+  dash?: { length: number; gap: number; round: boolean };
 }
 export type Element =
   BarcodeElement | TextElement | ImageElement | ShapeElement;
@@ -80,6 +90,22 @@ export const LIMITS = {
   image: 1_500_000,
 } as const;
 
+/** A dash may be as short as a dot (with round ends it is one) and a gap must be something. */
+export const DASH = { length: [0.05, 100], gap: [0.1, 100] } as const;
+/** How a dashed stroke is written in SVG; nothing at all for a solid one. */
+const dashes = (element: ShapeElement) =>
+  element.dash ? ` stroke-dasharray="${element.dash.length} ${element.dash.gap}"${element.dash.round ? ' stroke-linecap="round"' : ""}` : "";
+
+export const QUIET_MOST = 20;
+/**
+ * The blank margin a format calls for, in modules: ten beside a linear code,
+ * four around a QR code, two around the other two-dimensional ones.
+ */
+export function standardQuiet(type: string): number {
+  const entry = catalog.find((candidate) => candidate.id === type);
+  return entry?.twoDimensional ? (/qr/.test(type) ? 4 : 2) : 10;
+}
+
 export class DesignError extends Error {
   constructor(
     readonly code:
@@ -105,6 +131,10 @@ const finite = (value: unknown, low: number, high: number): number => {
 const string = (value: unknown, max: number): string => {
   if (typeof value !== "string" || value.length > max) throw new DesignError("invalid");
   return value;
+};
+const whole = (value: unknown, low: number, high: number): number => {
+  if (!Number.isInteger(value)) throw new DesignError("invalid");
+  return finite(value, low, high);
 };
 const boolean = (value: unknown): boolean => {
   if (typeof value !== "boolean") throw new DesignError("invalid");
@@ -152,7 +182,10 @@ export function validateLabel(value: unknown): Label {
     switch (e.kind) {
       case "barcode":
         if (!catalog.some((type) => type.id === e.type)) throw new DesignError("invalid");
-        return { ...box, kind: "barcode", type: e.type as string, data: string(e.data, LIMITS.text), showText: boolean(e.showText) };
+        return {
+          ...box, kind: "barcode", type: e.type as string, data: string(e.data, LIMITS.text), showText: boolean(e.showText),
+          ...(e.quiet === undefined ? {} : { quiet: whole(e.quiet, 0, QUIET_MOST) }),
+        };
       case "text":
         if (!["left", "center", "right"].includes(e.align as string)) throw new DesignError("invalid");
         return { ...box, kind: "text", text: string(e.text, LIMITS.text), size: finite(e.size, 4, 200), bold: boolean(e.bold), align: e.align as Align, color: color() };
@@ -163,8 +196,15 @@ export function validateLabel(value: unknown): Label {
         return { ...box, kind: "image", src };
       }
       case "rect":
-      case "line":
-        return { ...box, kind: e.kind, stroke: finite(e.stroke, 0.05, 20), color: color() };
+      case "line": {
+        const shape: ShapeElement = { ...box, kind: e.kind, stroke: finite(e.stroke, 0.05, 20), color: color() };
+        if (e.dash !== undefined) {
+          const d = e.dash as Record<string, unknown> | null;
+          if (!d || typeof d !== "object") throw new DesignError("invalid");
+          shape.dash = { length: finite(d.length, DASH.length[0], DASH.length[1]), gap: finite(d.gap, DASH.gap[0], DASH.gap[1]), round: boolean(d.round) };
+        }
+        return shape;
+      }
       default:
         throw new DesignError("invalid");
     }
@@ -282,8 +322,8 @@ const fitted = new Map<string, Fitted | Error | "tooSmall">();
  * resized barcode stops scanning; so the box only ever chooses between sizes
  * that print exactly.
  */
-export function fitBarcode(element: Pick<BarcodeElement, "type" | "showText">, data: string, dpi: number, width: number, height: number): Fitted | "tooSmall" {
-  const key = [element.type, element.showText, dpi, width.toFixed(2), height.toFixed(2), data].join("|");
+export function fitBarcode(element: Pick<BarcodeElement, "type" | "showText" | "quiet">, data: string, dpi: number, width: number, height: number): Fitted | "tooSmall" {
+  const key = [element.type, element.showText, element.quiet ?? "", dpi, width.toFixed(2), height.toFixed(2), data].join("|");
   let result = fitted.get(key);
   if (result === undefined) {
     try {
@@ -299,7 +339,7 @@ export function fitBarcode(element: Pick<BarcodeElement, "type" | "showText">, d
 }
 /** The encoder draws each module of a matrix code two units wide; everything else, stacked codes included, one. */
 const MATRIX = /qr|datamatrix|aztec|hanxin|dotcode|maxicode|codeone|ultracode|mailmark/;
-function fit(element: Pick<BarcodeElement, "type" | "showText">, data: string, dpi: number, width: number, height: number): Fitted | "tooSmall" {
+function fit(element: Pick<BarcodeElement, "type" | "showText" | "quiet">, data: string, dpi: number, width: number, height: number): Fitted | "tooSmall" {
   const type = catalog.find((entry) => entry.id === element.type);
   if (!type) throw Error("Unknown barcode format.");
   const dot = 25.4 / dpi;
@@ -308,8 +348,7 @@ function fit(element: Pick<BarcodeElement, "type" | "showText">, data: string, d
   const least = Math.ceil(0.08 / dot - 1e-9);
   const most = Math.floor(5 / dot);
   const text = (dots: number) => Math.min(48, Math.max(5, dots * dot * 30));
-  // Quiet zone, in modules: ten beside a linear code, four around a QR code, two around the rest.
-  const quiet = (type.twoDimensional ? (/qr/.test(type.id) ? 4 : 2) : 10) * unit;
+  const quiet = (element.quiet ?? standardQuiet(type.id)) * unit;
   const design = (dots: number, bars: number, margin: number, words = true) => ({
     ...defaultDesign(), type: element.type, data, dpi, name: "",
     showText: words && element.showText && !type.twoDimensional, textSize: text(dots),
@@ -425,11 +464,11 @@ export function renderLabel(label: Label, row = 0): { svg: string; issues: Issue
         break;
       case "rect": {
         const s = Math.min(element.stroke, w, h);
-        content = `<rect x="${round(s / 2)}" y="${round(s / 2)}" width="${round(w - s)}" height="${round(h - s)}" fill="none" stroke="${element.color}" stroke-width="${s}"/>`;
+        content = `<rect x="${round(s / 2)}" y="${round(s / 2)}" width="${round(w - s)}" height="${round(h - s)}" fill="none" stroke="${element.color}" stroke-width="${s}"${dashes(element)}/>`;
         break;
       }
       case "line":
-        content = `<line x1="0" y1="${round(h / 2)}" x2="${w}" y2="${round(h / 2)}" stroke="${element.color}" stroke-width="${element.stroke}"/>`;
+        content = `<line x1="0" y1="${round(h / 2)}" x2="${w}" y2="${round(h / 2)}" stroke="${element.color}" stroke-width="${element.stroke}"${dashes(element)}/>`;
         break;
     }
     const cx = round(element.x + element.w / 2), cy = round(element.y + element.h / 2);

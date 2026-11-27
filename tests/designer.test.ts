@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   DesignError, FINE, RETAIL, fill, freeSpot, fitBarcode, dotsPerMm, labelCount, labelDocument, leastModule, move, printDpi, newElement, newLabel, renderLabel, resize, restack, snapLines, tableFrom, unknownFields, validateLabel,
   type BarcodeElement, type Label, type TextElement,
+  standardQuiet, type ShapeElement,
 } from "../src/designer/core";
 import { bitmapZpl, labelDots, zplJobs } from "../src/designer/zpl";
 
@@ -291,4 +292,48 @@ test("a new element never lands hidden on top of another: a clear spot, or a vis
   assert.ok(Math.hypot(spot.x - 40, spot.y - 45) <= 15.01, JSON.stringify(spot));
   // An empty label still gets it dead centre.
   assert.deepEqual(freeSpot({ ...roomy, elements: [] }, 100, 100), { x: 0, y: 0 });
+});
+
+test("a line or a rectangle can be dashed, with its own dash, gap and ends; old layouts stay solid", () => {
+  const label = newLabel();
+  label.elements.push({ ...(newElement(label, "line") as ShapeElement), dash: { length: 2, gap: 1.5, round: false } });
+  label.elements.push({ ...(newElement(label, "rect") as ShapeElement), dash: { length: 0.1, gap: 1, round: true } });
+  label.elements.push(newElement(label, "line"));
+  const clean = validateLabel(JSON.parse(JSON.stringify(label)));
+  assert.deepEqual(clean, label);
+  assert.equal("dash" in clean.elements[5], false);
+  const { svg } = renderLabel(label);
+  assert.match(svg, /<line [^>]*stroke-width="0.4" stroke-dasharray="2 1.5"\/>/);
+  assert.match(svg, /<rect [^>]*fill="none" [^>]*stroke-dasharray="0.1 1" stroke-linecap="round"\/>/);
+  // The solid one says nothing about dashes.
+  assert.equal(svg.match(/stroke-dasharray/g)!.length, 2);
+  for (const dash of [{ length: 0, gap: 1, round: false }, { length: 2, gap: 0, round: false }, { length: 2, gap: 1 }, { length: "2", gap: 1, round: false }, null, 3])
+    assert.throws(() => validateLabel({ ...label, elements: [{ ...newElement(label, "line"), dash }] }), DesignError, JSON.stringify(dash));
+});
+
+test("the blank margin round a code can be set; less margin lets the code itself grow in the same box", () => {
+  assert.deepEqual(["code128", "ean13", "qrcode", "gs1qrcode", "datamatrix", "pdf417"].map(standardQuiet), [10, 10, 4, 4, 2, 2]);
+  const url = "https://barcodemate.com/";
+  const standard = fitBarcode({ type: "qrcode", showText: false }, url, printDpi(300), 30, 30);
+  const same = fitBarcode({ type: "qrcode", showText: false, quiet: 4 }, url, printDpi(300), 30, 30);
+  const none = fitBarcode({ type: "qrcode", showText: false, quiet: 0 }, url, printDpi(300), 30, 30);
+  const one = fitBarcode({ type: "qrcode", showText: false, quiet: 1 }, url, printDpi(300), 30, 30);
+  if (standard === "tooSmall" || same === "tooSmall" || none === "tooSmall" || one === "tooSmall") return assert.fail("fits");
+  assert.equal(same.width, standard.width);
+  // 25 squares and the margin on both sides.
+  assert.ok(Math.abs(standard.width / standard.module - 33) < 1e-6);
+  assert.ok(Math.abs(one.width / one.module - 27) < 1e-6);
+  assert.ok(Math.abs(none.width / none.module - 25) < 1e-6);
+  assert.ok(none.module > standard.module, `${none.module} > ${standard.module}`);
+  assert.ok(none.module >= one.module && one.module >= standard.module);
+  // A linear code likewise: its margin is at the sides.
+  const wide = fitBarcode({ type: "code128", showText: false }, "AB12", printDpi(300), 20, 10);
+  const tight = fitBarcode({ type: "code128", showText: false, quiet: 0 }, "AB12", printDpi(300), 20, 10);
+  if (wide === "tooSmall" || tight === "tooSmall") return assert.fail("fits");
+  assert.ok(tight.module > wide.module);
+
+  const label = newLabel();
+  Object.assign(barcode(label), { quiet: 1 });
+  assert.equal((validateLabel(JSON.parse(JSON.stringify(label))).elements[1] as BarcodeElement).quiet, 1);
+  for (const quiet of [-1, 21, 1.5, "2", null]) assert.throws(() => validateLabel({ ...label, elements: [{ ...barcode(label), quiet }] }), DesignError, String(quiet));
 });

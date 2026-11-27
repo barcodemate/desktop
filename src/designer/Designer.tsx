@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { parseTable } from "../core/batch";
 import { catalog } from "../core/model";
 import {
-  DPIS, DesignError, LIMITS, dotsPerMm, fitBarcode, freeSpot, leastModule, fill, labelCount, labelDocument, move, newElement, newId, newLabel, printDpi, renderLabel, resize, restack, snapLines, tableFrom, validateLabel,
+  DASH, DPIS, DesignError, LIMITS, QUIET_MOST, dotsPerMm, fitBarcode, freeSpot, leastModule, fill, labelCount, labelDocument, move, newElement, newId, newLabel, printDpi, renderLabel, resize, restack, snapLines, standardQuiet, tableFrom, validateLabel,
   type BarcodeElement, type Dpi, type Element, type Handle, type Issue, type Kind, type Label, type Rotation, type ShapeElement, type Stack, type TextElement,
 } from "./core";
 import { designText, type DesignKey } from "./i18n";
@@ -146,7 +146,7 @@ export function Designer({ language }: { language: string }) {
   const describe = (element: Element, index: number) => {
     const content = element.kind === "barcode" ? element.data : element.kind === "text" ? element.text.split("\n")[0] : "";
     // A QR code is a barcode to the program and a different thing to everyone else.
-    const kind = element.kind === "barcode" && catalog.find((type) => type.id === element.type)?.twoDimensional ? "matrix" : element.kind;
+    const kind = element.kind === "barcode" && catalog.find((type) => type.id === element.type)?.twoDimensional ? "matrix" : element.kind === "line" && element.dash ? "dashed" : element.kind;
     return `${t(kind)} ${index + 1}${content ? `: ${content.slice(0, 40)}` : ""}`;
   };
   const message = (issue: Issue) => t(issue.code, issue.detail, issue.limit);
@@ -156,9 +156,11 @@ export function Designer({ language }: { language: string }) {
     if (record) change(next);
     else setLabel(next);
   };
-  const add = (kind: Kind | "qr", image?: { src: string; ratio: number }) => {
+  const add = (kind: Kind | "qr" | "dashed", image?: { src: string; ratio: number }) => {
     if (label.elements.length >= LIMITS.elements) return explain(new DesignError("tooManyElements"));
-    let element = newElement(label, kind === "qr" ? "barcode" : kind, image?.src);
+    let element = newElement(label, kind === "qr" ? "barcode" : kind === "dashed" ? "line" : kind, image?.src);
+    // The usual tear-off or cut line: dashes of two millimetres, a little apart.
+    if (kind === "dashed") element = { ...(element as ShapeElement), dash: { length: 2, gap: 1.5, round: false } };
     if (kind === "qr") {
       // Square, and large enough on any label to scan from a phone.
       const side = Math.round(Math.min(label.width, label.height) * 0.45);
@@ -410,7 +412,7 @@ export function Designer({ language }: { language: string }) {
         <section className="hm-panel ds-stage-panel" aria-label={t("stage")}>
           <div className="ds-toolbar" role="toolbar" aria-label={t("add")}>
             <span>{t("add")}</span>
-            {(["barcode", "qr", "text", "image", "rect", "line"] as const).map((kind) => (
+            {(["barcode", "qr", "text", "image", "rect", "line", "dashed"] as const).map((kind) => (
               <button key={kind} data-add={kind} onClick={() => (kind === "image" ? picture.current?.click() : add(kind))}>{t(kind)}</button>
             ))}
           </div>
@@ -493,7 +495,7 @@ export function Designer({ language }: { language: string }) {
                       <select value={current.type} data-testid="design-format" onChange={(event) => {
                         const type = catalog.find((entry) => entry.id === event.target.value)!;
                         // Content made for one format rarely suits another; start from that format's own example.
-                        update(current.id, { type: type.id, data: /\{[^{}]+\}/.test(current.data) ? current.data : type.sample });
+                        update(current.id, { type: type.id, data: /\{[^{}]+\}/.test(current.data) ? current.data : type.sample, quiet: undefined } as Partial<BarcodeElement>);
                       }}>
                         {types.map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}
                       </select>
@@ -503,6 +505,20 @@ export function Designer({ language }: { language: string }) {
                     </label>
                     {!catalog.find((type) => type.id === current.type)?.twoDimensional && (
                       <label className="hm-check"><input type="checkbox" checked={current.showText} onChange={(event) => update(current.id, { showText: event.target.checked })} />{t("showText")}</label>
+                    )}
+                    <div className="ds-four" data-testid="design-quiet">
+                      <label>{t(leastModule(current.type).code === "fineModule" ? "quietMatrix" : "quiet")}
+                        <input type="number" inputMode="numeric" min={0} max={QUIET_MOST} step={1} value={current.quiet ?? standardQuiet(current.type)}
+                          onChange={(event) => {
+                            const next = Number(event.target.value);
+                            if (event.target.value !== "" && Number.isInteger(next) && next >= 0 && next <= QUIET_MOST)
+                              update(current.id, { quiet: next === standardQuiet(current.type) ? undefined : next } as Partial<BarcodeElement>);
+                          }} />
+                      </label>
+                      {current.quiet !== undefined && <button onClick={() => update(current.id, { quiet: undefined } as Partial<BarcodeElement>)}>{t("quietReset")}</button>}
+                    </div>
+                    {current.quiet !== undefined && current.quiet < standardQuiet(current.type) && (
+                      <p className="hm-hint ds-caution" data-testid="design-quiet-low">{t("quietLow", String(standardQuiet(current.type)))}</p>
                     )}
                     <p className="hm-hint" data-testid="design-module">{t(leastModule(current.type).code === "fineModule" ? "moduleMatrix" : "module")}: {fittedModule(current)}</p>
                   </>
@@ -528,6 +544,19 @@ export function Designer({ language }: { language: string }) {
                   <div className="ds-four">
                     <label>{t("stroke")}{number(current.stroke, (stroke) => update(current.id, { stroke } as Partial<ShapeElement>), 0.05, 20, 0.1)}</label>
                     <label>{t("color")}<input type="color" value={current.color} onChange={(event) => update(current.id, { color: event.target.value } as Partial<ShapeElement>)} /></label>
+                    <label>{t("lineStyle")}
+                      <select value={current.dash ? "dashed" : "solid"} data-testid="design-line-style" onChange={(event) =>
+                        update(current.id, { dash: event.target.value === "dashed" ? { length: 2, gap: 1.5, round: false } : undefined } as Partial<ShapeElement>)}>
+                        <option value="solid">{t("solid")}</option><option value="dashed">{t("dashed")}</option>
+                      </select>
+                    </label>
+                  </div>
+                )}
+                {(current.kind === "rect" || current.kind === "line") && current.dash && (
+                  <div className="ds-four" data-testid="design-dash">
+                    <label>{t("dashLength")}{number(current.dash.length, (length) => update(current.id, { dash: { ...current.dash!, length } } as Partial<ShapeElement>), DASH.length[0], DASH.length[1], 0.5)}</label>
+                    <label>{t("dashGap")}{number(current.dash.gap, (gap) => update(current.id, { dash: { ...current.dash!, gap } } as Partial<ShapeElement>), DASH.gap[0], DASH.gap[1], 0.5)}</label>
+                    <label className="hm-check"><input type="checkbox" checked={current.dash.round} onChange={(event) => update(current.id, { dash: { ...current.dash!, round: event.target.checked } } as Partial<ShapeElement>)} />{t("roundEnds")}</label>
                   </div>
                 )}
                 {current.kind === "image" && (
