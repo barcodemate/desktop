@@ -2,8 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { parseTable } from "../core/batch";
 import { catalog } from "../core/model";
 import {
-  DASH, DPIS, DesignError, LIMITS, QUIET_MOST, dotsPerMm, fitBarcode, freeSpot, leastModule, fill, labelCount, labelDocument, move, newElement, newId, newLabel, printDpi, renderLabel, resize, restack, snapLines, standardQuiet, tableFrom, validateLabel,
-  type BarcodeElement, type Dpi, type Element, type Handle, type Issue, type Kind, type Label, type Rotation, type ShapeElement, type Stack, type TextElement,
+  DASH, DPIS, DesignError, LIMITS, QUIET_MOST, dotsPerMm, fitBarcode, freeSpot, leastModule, fill, labelCount, labelDocument, monochrome, toneOf, CUT, TONES, move, newElement, newId, newLabel, printDpi, renderLabel, resize, restack, snapLines, standardQuiet, tableFrom, validateLabel,
+  type BarcodeElement, type Dpi, type Element, type ImageElement, type Handle, type Issue, type Kind, type Label, type Rotation, type ShapeElement, type Stack, type TextElement,
 } from "./core";
 import { designText, type DesignKey } from "./i18n";
 import { PrinterPanel } from "./PrinterPanel";
@@ -76,6 +76,63 @@ async function readPicture(file: File): Promise<{ src: string; ratio: number }> 
   if (src.length > LIMITS.image) src = canvas.toDataURL("image/jpeg", 0.8);
   if (src.length > LIMITS.image) throw new DesignError("imageTooLarge");
   return { src, ratio: canvas.width / canvas.height };
+}
+
+/**
+ * Each picture as the printer will lay it down: black or white, one pixel per dot.
+ * The preview, the files and the print job all use these, so what is seen is what prints.
+ */
+const dotted = new Map<string, Promise<string>>();
+function inkPicture(element: ImageElement, dpi: Dpi): Promise<string> {
+  const turned = element.rotation === 90 || element.rotation === 270, dots = dotsPerMm(dpi);
+  const width = Math.max(1, Math.round((turned ? element.h : element.w) * dots)), height = Math.max(1, Math.round((turned ? element.w : element.h) * dots));
+  const tone = toneOf(element), cut = element.cut ?? CUT.usual;
+  const key = [width, height, tone, tone === "threshold" ? cut : "", element.src].join("|");
+  let made = dotted.get(key);
+  if (!made) {
+    made = (async () => {
+      const image = new Image();
+      await new Promise<void>((resolve, reject) => {
+        image.onload = () => resolve();
+        image.onerror = () => reject(Error("image"));
+        image.src = element.src;
+      });
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext("2d", { willReadFrequently: true })!;
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, width, height);
+      context.imageSmoothingQuality = "high";
+      // Fitted inside its box and centred, as the picture itself is drawn.
+      const scale = Math.min(width / image.naturalWidth, height / image.naturalHeight);
+      const w = image.naturalWidth * scale, h = image.naturalHeight * scale;
+      context.drawImage(image, (width - w) / 2, (height - h) / 2, w, h);
+      const pixels = context.getImageData(0, 0, width, height);
+      const ink = monochrome(pixels.data, width, height, tone as "dither" | "threshold", cut);
+      for (let i = 0; i < ink.length; i++) {
+        const value = ink[i] ? 0 : 255;
+        pixels.data[i * 4] = pixels.data[i * 4 + 1] = pixels.data[i * 4 + 2] = value;
+        pixels.data[i * 4 + 3] = 255;
+      }
+      context.putImageData(pixels, 0, 0);
+      return canvas.toDataURL("image/png");
+    })();
+    if (dotted.size > 200) dotted.clear();
+    dotted.set(key, made);
+    made.catch(() => dotted.delete(key));
+  }
+  return made;
+}
+async function inkPictures(label: Label): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  await Promise.all(label.elements.map(async (element) => {
+    if (element.kind !== "image" || toneOf(element) === "original") return;
+    try {
+      out[element.id] = await inkPicture(element, label.dpi);
+    } catch { /* A picture that cannot be read is drawn as it is. */ }
+  }));
+  return out;
 }
 
 export function Designer({ language }: { language: string }) {
@@ -231,7 +288,13 @@ export function Designer({ language }: { language: string }) {
   }, []);
 
   const shown = Math.min(row, labelCount(label) - 1);
-  const view = useMemo(() => renderLabel(label, shown), [label, shown]);
+  const [inked, setInked] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let live = true;
+    void inkPictures(label).then((next) => { if (live) setInked(next); });
+    return () => { live = false; };
+  }, [label]);
+  const view = useMemo(() => renderLabel(label, shown, inked), [label, shown, inked]);
   /** Screen pixels per millimetre: as large as the stage allows, within reason. */
   const scale = Math.max(1.5, Math.min((room - (room < 420 ? 28 : 48)) / label.width, 460 / label.height, 14));
   const current = label.elements.find((element) => element.id === selected) ?? null;
@@ -411,7 +474,8 @@ export function Designer({ language }: { language: string }) {
   };
   const pngFile = async () => {
     try {
-      const canvas = await rasterize(view.svg);
+      // Asked for afresh, in case a picture was changed a moment ago and its dots are not in the preview yet.
+      const canvas = await rasterize(renderLabel(label, shown, await inkPictures(label)).svg);
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
       if (blob) download(`${fileName(label)}.png`, blob);
     } catch (error) {
@@ -422,8 +486,9 @@ export function Designer({ language }: { language: string }) {
   const zpl = async () => {
     const notice = (text: string) => Object.assign(Error(text), { name: "DesignNotice" });
     const labels: string[] = [];
+    const pictures = await inkPictures(label);
     for (let index = 0; index < labelCount(label); index++) {
-      const drawn = renderLabel(label, index);
+      const drawn = renderLabel(label, index, pictures);
       if (drawn.issues.some((issue) => issue.code === "tooSmall" || issue.code === "encode")) throw notice(t("sendBlocked", String(index + 1)));
       const canvas = await rasterize(drawn.svg);
       labels.push(bitmapZpl(canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height, label.dpi));
@@ -439,13 +504,16 @@ export function Designer({ language }: { language: string }) {
     frame.setAttribute("aria-hidden", "true");
     frame.dataset.designPrint = "";
     frame.style.cssText = "position:fixed;width:0;height:0;border:0;visibility:hidden";
-    frame.srcdoc = labelDocument(label);
     frame.onload = () => {
       frame.contentWindow!.focus();
       frame.contentWindow!.print();
       setTimeout(() => frame.remove(), 60000);
     };
-    document.body.append(frame);
+    // Only added once it has its pages: an empty frame would load, and print, a blank sheet.
+    void inkPictures(label).then((pictures) => {
+      frame.srcdoc = labelDocument(label, pictures);
+      document.body.append(frame);
+    });
   };
 
   const size = SIZES.findIndex(([w, h]) => w === label.width && h === label.height);
@@ -739,7 +807,21 @@ export function Designer({ language }: { language: string }) {
                   </div>
                 )}
                 {current.kind === "image" && (
-                  <button onClick={() => { replacing.current = current.id; picture.current?.click(); }}>{t("replace")}</button>
+                  <>
+                    <label>{t("tone")}
+                      <select value={toneOf(current)} data-testid="design-tone" onChange={(event) => update(current.id, { tone: event.target.value as ImageElement["tone"] } as Partial<ImageElement>)}>
+                        {TONES.map((tone) => <option key={tone} value={tone}>{t(`tone_${tone}` as DesignKey)}</option>)}
+                      </select>
+                    </label>
+                    {toneOf(current) === "threshold" && (
+                      <label>{t("cut")} <output>{current.cut ?? CUT.usual}</output>
+                        <input type="range" min={CUT.low} max={CUT.high} value={current.cut ?? CUT.usual} data-testid="design-cut"
+                          onChange={(event) => update(current.id, { cut: Number(event.target.value) } as Partial<ImageElement>)} />
+                      </label>
+                    )}
+                    <p className="hm-hint">{t(`toneHelp_${toneOf(current)}` as DesignKey)}</p>
+                    <button onClick={() => { replacing.current = current.id; picture.current?.click(); }}>{t("replace")}</button>
+                  </>
                 )}
                 {label.columns.length > 0 && (current.kind === "text" || current.kind === "barcode") && (
                   <div className="hm-chips ds-columns" aria-label={t("insert")}>

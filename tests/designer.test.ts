@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
+import { monochrome,
   DesignError, FINE, RETAIL, fill, freeSpot, fitBarcode, dotsPerMm, labelCount, labelDocument, leastModule, move, printDpi, newElement, newLabel, renderLabel, resize, restack, snapLines, tableFrom, unknownFields, validateLabel,
   type BarcodeElement, type Label, type TextElement,
   standardQuiet, type ShapeElement,
@@ -339,4 +339,32 @@ test("the blank margin round a code can be set; less margin lets the code itself
   Object.assign(barcode(label), { quiet: 1 });
   assert.equal((validateLabel(JSON.parse(JSON.stringify(label))).elements[1] as BarcodeElement).quiet, 1);
   for (const quiet of [-1, 21, 1.5, "2", null]) assert.throws(() => validateLabel({ ...label, elements: [{ ...barcode(label), quiet }] }), DesignError, String(quiet));
+});
+
+test("a picture becomes printer dots: light colours survive as scattered dots, or are cut at a chosen darkness", () => {
+  const width = 40, height = 40, flat = (r: number, g: number, b: number, a = 255) => Uint8Array.from({ length: width * height * 4 }, (_, i) => [r, g, b, a][i % 4]);
+  const share = (ink: Uint8Array) => ink.reduce((sum, dot) => sum + dot, 0) / ink.length;
+  // A light blue, like a folder icon: lighter than the middle, so a plain cut drops all of it.
+  const blue = flat(90, 170, 235);
+  assert.equal(share(monochrome(blue, width, height, "threshold")), 0);
+  assert.equal(share(monochrome(blue, width, height, "threshold", 200)), 1);
+  const scattered = share(monochrome(blue, width, height, "dither"));
+  assert.ok(Math.abs(scattered - (1 - 153.4 / 255)) < 0.03, `about two dots in five, got ${scattered}`);
+  // Black stays solid, white stays clear, and see-through counts as paper.
+  assert.equal(share(monochrome(flat(0, 0, 0), width, height, "dither")), 1);
+  assert.equal(share(monochrome(flat(255, 255, 255), width, height, "dither")), 0);
+  assert.equal(share(monochrome(flat(0, 0, 0, 0), width, height, "dither")), 0);
+  assert.equal(share(monochrome(flat(0, 0, 0, 0), width, height, "threshold", 254)), 0);
+
+  // The choice is kept in a backup; a nonsense one is refused; the usual one is not written out.
+  const label = newLabel();
+  label.elements.push({ ...newElement(label, "image", "data:image/png;base64,AAAA"), tone: "threshold", cut: 200 } as never);
+  const back = validateLabel(JSON.parse(JSON.stringify(label)));
+  assert.deepEqual([(back.elements.at(-1) as never as { tone: string }).tone, (back.elements.at(-1) as never as { cut: number }).cut], ["threshold", 200]);
+  assert.throws(() => validateLabel({ ...label, elements: [{ ...label.elements.at(-1)!, tone: "sepia" }] }));
+  assert.throws(() => validateLabel({ ...label, elements: [{ ...label.elements.at(-1)!, cut: 999 }] }));
+  // A dotted picture is drawn dot for dot, starting on a dot.
+  const drawn = renderLabel(back, 0, { [back.elements.at(-1)!.id]: "data:image/png;base64,BBBB" }).svg;
+  assert.match(drawn, /image-rendering:pixelated/);
+  assert.match(drawn, /href="data:image\/png;base64,BBBB"/);
 });

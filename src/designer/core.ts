@@ -48,9 +48,50 @@ export interface TextElement extends Box {
   align: Align;
   color: string;
 }
+/** How a picture becomes black and white dots: a thermal head prints black or nothing. */
+export type Tone = "dither" | "threshold" | "original";
+export const TONES: Tone[] = ["dither", "threshold", "original"];
+export const CUT = { low: 1, high: 254, usual: 128 };
 export interface ImageElement extends Box {
   kind: "image";
   src: string;
+  /** Left out, a picture is dithered. "original" keeps its colours, for office printers. */
+  tone?: Tone;
+  /** For "threshold": anything darker than this (0 black, 255 white) prints black. */
+  cut?: number;
+}
+export const toneOf = (element: ImageElement): Tone => element.tone ?? "dither";
+
+/**
+ * Pixels as black (1) or white (0) dots. Transparent parts count as white paper.
+ * Dithering scatters dots so that a light colour prints as a light grey instead of vanishing.
+ */
+export function monochrome(rgba: ArrayLike<number>, width: number, height: number, tone: "dither" | "threshold", cut = CUT.usual): Uint8Array {
+  const grey = new Float32Array(width * height);
+  for (let i = 0; i < grey.length; i++) {
+    const alpha = rgba[i * 4 + 3] / 255;
+    const light = 0.299 * rgba[i * 4] + 0.587 * rgba[i * 4 + 1] + 0.114 * rgba[i * 4 + 2];
+    grey[i] = light * alpha + 255 * (1 - alpha);
+  }
+  const out = new Uint8Array(width * height);
+  if (tone === "threshold") {
+    for (let i = 0; i < grey.length; i++) out[i] = grey[i] < cut ? 1 : 0;
+    return out;
+  }
+  // Floyd–Steinberg: each dot's rounding error is handed on to the neighbours not yet decided.
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x, was = grey[i], now = was < 128 ? 0 : 255, error = was - now;
+      out[i] = now ? 0 : 1;
+      if (x + 1 < width) grey[i + 1] += (error * 7) / 16;
+      if (y + 1 < height) {
+        if (x > 0) grey[i + width - 1] += (error * 3) / 16;
+        grey[i + width] += (error * 5) / 16;
+        if (x + 1 < width) grey[i + width + 1] += error / 16;
+      }
+    }
+  }
+  return out;
 }
 export interface ShapeElement extends Box {
   kind: "rect" | "line";
@@ -193,7 +234,13 @@ export function validateLabel(value: unknown): Label {
         const src = string(e.src, LIMITS.image * 2);
         if (src.length > LIMITS.image) throw new DesignError("imageTooLarge");
         if (!IMAGE.test(src)) throw new DesignError("imageType");
-        return { ...box, kind: "image", src };
+        const picture: ImageElement = { ...box, kind: "image", src };
+        if (e.tone !== undefined) {
+          if (!TONES.includes(e.tone as Tone)) throw new DesignError("invalid");
+          if (e.tone !== "dither") picture.tone = e.tone as Tone;
+        }
+        if (e.cut !== undefined) picture.cut = whole(e.cut, CUT.low, CUT.high);
+        return picture;
       }
       case "rect":
       case "line": {
@@ -413,7 +460,8 @@ export function leastModule(type: string): { limit: number; code: "fineBar" | "f
 const POINT = 25.4 / 72;
 
 /** One label as an SVG measured in millimetres, with whatever is wrong with it. */
-export function renderLabel(label: Label, row = 0): { svg: string; issues: Issue[] } {
+/** `inked` holds, by element id, a picture already turned into printer dots; it is drawn dot for dot. */
+export function renderLabel(label: Label, row = 0, inked: Record<string, string> = {}): { svg: string; issues: Issue[] } {
   const issues: Issue[] = [];
   const dots = dotsPerMm(label.dpi);
   const parts = label.elements.map((element) => {
@@ -460,9 +508,19 @@ export function renderLabel(label: Label, row = 0): { svg: string; issues: Issue
           `<text x="${round(x)}" y="${round(size * (0.92 + index * 1.2))}" text-anchor="${anchor}" fill="${element.color}" font-family="Arial,Helvetica,sans-serif" font-size="${round(size)}"${element.bold ? ' font-weight="700"' : ""}>${xml(line)}</text>`).join("");
         break;
       }
-      case "image":
+      case "image": {
+        const dotted = inked[element.id];
+        if (dotted) {
+          // Like a barcode: whole dots, starting on a dot, or the scattered dots would smear.
+          const dw = Math.max(1, Math.round(w * dots)) / dots, dh = Math.max(1, Math.round(h * dots)) / dots;
+          const [bw, bh] = turned ? [dh, dw] : [dw, dh];
+          const left = Math.round((element.x + (element.w - bw) / 2) * dots) / dots, top = Math.round((element.y + (element.h - bh) / 2) * dots) / dots;
+          const origin = { 0: [left, top], 90: [left + bw, top], 180: [left + bw, top + bh], 270: [left, top + bh] }[element.rotation];
+          return `<g transform="translate(${origin[0].toFixed(4)} ${origin[1].toFixed(4)}) rotate(${element.rotation})"><image href="${xml(dotted)}" width="${dw.toFixed(4)}" height="${dh.toFixed(4)}" preserveAspectRatio="none" style="image-rendering:pixelated"/></g>`;
+        }
         content = `<image href="${xml(element.src)}" width="${w}" height="${h}" preserveAspectRatio="xMidYMid meet"/>`;
         break;
+      }
       case "rect": {
         const s = Math.min(element.stroke, w, h);
         content = `<rect x="${round(s / 2)}" y="${round(s / 2)}" width="${round(w - s)}" height="${round(h - s)}" fill="none" stroke="${element.color}" stroke-width="${s}"${dashes(element)}/>`;
@@ -485,8 +543,8 @@ export function renderLabel(label: Label, row = 0): { svg: string; issues: Issue
 export const labelCount = (label: Label) => Math.max(1, label.rows.length);
 
 /** Every label on its own page of exactly the label's size, for the system print dialog. */
-export function labelDocument(label: Label): string {
-  const pages = Array.from({ length: labelCount(label) }, (_, row) => `<div class="page">${renderLabel(label, row).svg}</div>`);
+export function labelDocument(label: Label, inked: Record<string, string> = {}): string {
+  const pages = Array.from({ length: labelCount(label) }, (_, row) => `<div class="page">${renderLabel(label, row, inked).svg}</div>`);
   return `<!doctype html><html><head><meta charset="utf-8"><title>${xml(label.name)}</title><style>@page{size:${label.width}mm ${label.height}mm;margin:0}html,body{margin:0;padding:0;background:#fff}.page{width:${label.width}mm;height:${label.height}mm;overflow:hidden;break-after:page;page-break-after:always}.page:last-child{break-after:auto;page-break-after:auto}.page svg{display:block;width:${label.width}mm;height:${label.height}mm}</style></head><body>${pages.join("")}</body></html>`;
 }
 
