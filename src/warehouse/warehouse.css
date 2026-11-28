@@ -77,6 +77,15 @@
   border-radius: 10px;
   overflow: hidden;
 }
+.wh-printer-card {
+  position: relative;
+}
+.wh-stock-icon {
+  position: absolute;
+  top: 8px;
+  inset-inline-end: 10px;
+  pointer-events: none;
+}
 .wh-printer-card[data-selected="true"] {
   border-color: #416d51;
   box-shadow: inset 0 0 0 1px #416d51;
@@ -88,6 +97,7 @@
   gap: 14px;
   text-align: start;
   padding: 14px 18px;
+  padding-inline-end: 74px;
   width: 100%;
   min-height: 86px;
   border: 0;
@@ -193,6 +203,7 @@
 @media (max-width: 480px) {
   .wh-root .wh-printer-card > button {
     padding: 12px;
+    padding-inline-end: 70px;
     gap: 8px;
   }
   .wh-printer-thermal .wh-printer-icon {

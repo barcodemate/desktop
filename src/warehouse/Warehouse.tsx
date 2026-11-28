@@ -27,6 +27,7 @@ import { RetailEditor, retailSample } from "../retail/RetailEditor";
 import { SHOPIFY_STORE, shopifySample } from "../retail/shopify";
 import { RackDiagram } from "./RackDiagram";
 import { PrinterIcon } from "./PrinterIcon";
+import { StockIcon } from "./StockIcon";
 import {
   homeSheet,
   printerModels,
@@ -815,6 +816,7 @@ export function Warehouse({
                       </span>
                     </span>
                   </button>
+                  <StockIcon kind={kind} />
                   {kind === "thermal" && (
                     <label className="wh-protocol">
                       {t("printerModel")}
