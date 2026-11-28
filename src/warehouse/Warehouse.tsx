@@ -728,7 +728,7 @@ export function Warehouse({
           {notice}
         </p>
       )}
-      <section className="wh-panel wh-printers">
+      <section className="wh-step wh-printers">
         <h2 id="wh-printer-heading">01 · {t("printer")}</h2>
         <fieldset disabled={busy} aria-labelledby="wh-printer-heading">
           <div className="wh-printer-options">
@@ -828,17 +828,17 @@ export function Warehouse({
         }
       >
         <aside className="wh-preview-panel">
+          <div className="wh-preview-heading">
+            <h2>{t("preview")}</h2>
+            <span>
+              {view?.total ?? 0} {t("label")} ·{" "}
+              {view?.paper.medium === "roll"
+                ? `${view.paper.columns} ${t("across")} · ${view.paper.width} × ${view.paper.height}`
+                : `${view?.paper.pageWidth} × ${view?.paper.pageHeight}`}{" "}
+              mm
+            </span>
+          </div>
           <div className="wh-panel">
-            <div className="wh-preview-heading">
-              <h2>{t("preview")}</h2>
-              <span>
-                {view?.total ?? 0} {t("label")} ·{" "}
-                {view?.paper.medium === "roll"
-                  ? `${view.paper.columns} ${t("across")} · ${view.paper.width} × ${view.paper.height}`
-                  : `${view?.paper.pageWidth} × ${view?.paper.pageHeight}`}{" "}
-                mm
-              </span>
-            </div>
             <div className="wh-screen-controls">
               <div className="wh-screen-width">
                 <button
@@ -1134,274 +1134,278 @@ export function Warehouse({
           className="wh-editor"
           hidden={settingsHidden}
         >
-          <section className="wh-panel wh-paper-panel">
+          <section className="wh-step">
             <h2>02 · {t("paperType")}</h2>
-            <label>
-              {t("preset")}
-              <select
-                data-testid="warehouse-paper"
-                value={
-                  customPaper
-                    ? "custom"
-                    : Object.entries(presets).find(
-                        ([_, p]) =>
-                          JSON.stringify(normalizePaper(p)) ===
-                          JSON.stringify(normalizePaper(project.paper)),
-                      )?.[0] || "custom"
-                }
-                onChange={(e) => {
-                  setCustomPaper(e.target.value === "custom");
-                  if (e.target.value === "custom" && paperSettings.current)
-                    paperSettings.current.open = true;
-                  if (presets[e.target.value])
-                    patch({
-                      paper: { ...presets[e.target.value] },
-                      start: 0,
-                      offsetX: 0,
-                      offsetY: 0,
-                    });
-                }}
-              >
-                <option value="custom">{t("custom")}</option>
-                {shopify &&
-                  project.printer !== "office" &&
-                  shopifyRolls.map(([key, name]) => (
+            <div className="wh-panel wh-paper-panel">
+              <label>
+                {t("preset")}
+                <select
+                  data-testid="warehouse-paper"
+                  value={
+                    customPaper
+                      ? "custom"
+                      : Object.entries(presets).find(
+                          ([_, p]) =>
+                            JSON.stringify(normalizePaper(p)) ===
+                            JSON.stringify(normalizePaper(project.paper)),
+                        )?.[0] || "custom"
+                  }
+                  onChange={(e) => {
+                    setCustomPaper(e.target.value === "custom");
+                    if (e.target.value === "custom" && paperSettings.current)
+                      paperSettings.current.open = true;
+                    if (presets[e.target.value])
+                      patch({
+                        paper: { ...presets[e.target.value] },
+                        start: 0,
+                        offsetX: 0,
+                        offsetY: 0,
+                      });
+                  }}
+                >
+                  <option value="custom">{t("custom")}</option>
+                  {shopify &&
+                    project.printer !== "office" &&
+                    shopifyRolls.map(([key, name]) => (
+                      <option key={key} value={key}>
+                        {name} · {presets[key].width} × {presets[key].height} mm
+                      </option>
+                    ))}
+                  {(project.printer === "office"
+                    ? ["a4", "letter"]
+                    : ["roll-1", "roll-2", "roll-3", "roll-102x152"]
+                  ).map((key) => (
                     <option key={key} value={key}>
-                      {name} · {presets[key].width} × {presets[key].height} mm
+                      {shopify && key === "letter"
+                        ? "Avery 5160 · Letter"
+                        : key === "a4"
+                          ? "A4"
+                          : key === "letter"
+                            ? "Letter"
+                            : key === "roll-102x152"
+                              ? `102 × 152 mm · ${t("twoRows")}`
+                              : `${t("roll")} · ${key.slice(-1)} ${t("across")}`}{" "}
+                      · {presets[key].width} × {presets[key].height} mm
                     </option>
                   ))}
-                {(project.printer === "office"
-                  ? ["a4", "letter"]
-                  : ["roll-1", "roll-2", "roll-3", "roll-102x152"]
-                ).map((key) => (
-                  <option key={key} value={key}>
-                    {shopify && key === "letter"
-                      ? "Avery 5160 · Letter"
-                      : key === "a4"
-                        ? "A4"
-                        : key === "letter"
-                          ? "Letter"
-                          : key === "roll-102x152"
-                            ? `102 × 152 mm · ${t("twoRows")}`
-                            : `${t("roll")} · ${key.slice(-1)} ${t("across")}`}{" "}
-                    · {presets[key].width} × {presets[key].height} mm
-                  </option>
-                ))}
-              </select>
-            </label>
-            <details className="wh-paper-settings" ref={paperSettings}>
-              <summary>{t("paperSettings")}</summary>
-              <div className="wh-fields">
-                {(
-                  [
-                    "pageWidth",
-                    "pageHeight",
-                    "width",
-                    "height",
-                    "columns",
-                    "rows",
-                    "left",
-                    "right",
-                    "top",
-                    "bottom",
-                    "gapX",
-                    "gapY",
-                  ] as (keyof Paper | "right" | "bottom")[]
-                ).map((key) =>
-                  num(
-                    key,
-                    t(key as WarehouseKey | HomeKey),
-                    key === "right" || key === "bottom"
-                      ? margins[key]
-                      : (project.paper[key] as number),
-                    (n) =>
+                </select>
+              </label>
+              <details className="wh-paper-settings" ref={paperSettings}>
+                <summary>{t("paperSettings")}</summary>
+                <div className="wh-fields">
+                  {(
+                    [
+                      "pageWidth",
+                      "pageHeight",
+                      "width",
+                      "height",
+                      "columns",
+                      "rows",
+                      "left",
+                      "right",
+                      "top",
+                      "bottom",
+                      "gapX",
+                      "gapY",
+                    ] as (keyof Paper | "right" | "bottom")[]
+                  ).map((key) =>
+                    num(
+                      key,
+                      t(key as WarehouseKey | HomeKey),
                       key === "right" || key === "bottom"
-                        ? updatePaper(setOppositeMargin(project.paper, key, n))
-                        : updatePaper({ [key]: n }),
-                    ["columns", "rows"].includes(key) ? "" : "mm",
-                  ),
-                )}
-                {num(
-                  "offsetX",
-                  t("offsetX"),
-                  project.offsetX,
-                  (n) => patch({ offsetX: n }),
-                  "mm",
-                )}
-                {num(
-                  "offsetY",
-                  t("offsetY"),
-                  project.offsetY,
-                  (n) => patch({ offsetY: n }),
-                  "mm",
-                )}
-                {num("skip", t("start"), project.start, (n) =>
-                  patch({ start: n }),
-                )}
-                <label>
-                  {t("dpi")}
-                  <select
-                    aria-label={t("dpi")}
-                    value={project.dpi}
-                    onChange={(e) => patch({ dpi: Number(e.target.value) })}
-                  >
-                    {[203, 300, 600].map((n) => (
-                      <option key={n}>{n}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <p className="hm-hint">{t("marginHelp")}</p>
-            </details>
-            <p className="hm-hint">
-              {t(project.paper.medium === "roll" ? "rollNote" : "layoutNote")}
-            </p>
-            <section
-              className="wh-symbol-size"
-              data-testid="warehouse-symbol-size"
-              aria-labelledby="wh-barcode-heading"
-            >
-              <h3 id="wh-barcode-heading">{t("barcodeSection")}</h3>
-              <div className="wh-fields">
-                <label>
-                  {t("format")}
-                  <select
-                    aria-label={t("format")}
-                    value={project.format}
-                    onChange={(e) =>
-                      patch({
-                        format: e.target.value as WarehouseProject["format"],
-                      })
-                    }
-                  >
-                    <option value="auto">{t("auto")}</option>
-                    <option value="code128">Code 128</option>
-                    <option value="qrcode">QR</option>
-                    {retail && (
-                      <>
-                        <option value="ean13">EAN-13</option>
-                        <option value="upca">UPC-A</option>
-                        <option value="ean8">EAN-8</option>
-                        <option value="none">{t("none")}</option>
-                      </>
-                    )}
-                  </select>
-                </label>
-                <label>
-                  {t("symbolSize")}
-                  <select
-                    aria-label={t("symbolSize")}
-                    disabled={project.format === "none"}
-                    value={project.symbolSize ? "custom" : "auto"}
-                    onChange={(e) =>
-                      patch({
-                        symbolSize:
-                          e.target.value === "auto"
-                            ? null
-                            : {
-                                moduleDots:
-                                  firstSymbol?.moduleDots ??
-                                  (project.format === "qrcode" ? 4 : 3),
-                                height:
-                                  Math.ceil(
-                                    (firstSymbol?.heightMm ??
-                                      Math.max(4, project.paper.height / 2)) *
-                                      1000,
-                                  ) / 1000,
-                              },
-                      })
-                    }
-                  >
-                    <option value="auto">{t("symbolAuto")}</option>
-                    <option value="custom">{t("symbolCustom")}</option>
-                  </select>
-                </label>
-              </div>
-              {project.symbolSize && project.format !== "none" && (
-                <>
-                  <div className="wh-fields">
-                    {num(
-                      "moduleDots",
-                      t("symbolModule"),
-                      project.symbolSize.moduleDots ??
-                        firstSymbol?.moduleDots ??
-                        3,
-                      (moduleDots) =>
+                        ? margins[key]
+                        : (project.paper[key] as number),
+                      (n) =>
+                        key === "right" || key === "bottom"
+                          ? updatePaper(
+                              setOppositeMargin(project.paper, key, n),
+                            )
+                          : updatePaper({ [key]: n }),
+                      ["columns", "rows"].includes(key) ? "" : "mm",
+                    ),
+                  )}
+                  {num(
+                    "offsetX",
+                    t("offsetX"),
+                    project.offsetX,
+                    (n) => patch({ offsetX: n }),
+                    "mm",
+                  )}
+                  {num(
+                    "offsetY",
+                    t("offsetY"),
+                    project.offsetY,
+                    (n) => patch({ offsetY: n }),
+                    "mm",
+                  )}
+                  {num("skip", t("start"), project.start, (n) =>
+                    patch({ start: n }),
+                  )}
+                  <label>
+                    {t("dpi")}
+                    <select
+                      aria-label={t("dpi")}
+                      value={project.dpi}
+                      onChange={(e) => patch({ dpi: Number(e.target.value) })}
+                    >
+                      {[203, 300, 600].map((n) => (
+                        <option key={n}>{n}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <p className="hm-hint">{t("marginHelp")}</p>
+              </details>
+              <p className="hm-hint">
+                {t(project.paper.medium === "roll" ? "rollNote" : "layoutNote")}
+              </p>
+              <section
+                className="wh-symbol-size"
+                data-testid="warehouse-symbol-size"
+                aria-labelledby="wh-barcode-heading"
+              >
+                <h3 id="wh-barcode-heading">{t("barcodeSection")}</h3>
+                <div className="wh-fields">
+                  <label>
+                    {t("format")}
+                    <select
+                      aria-label={t("format")}
+                      value={project.format}
+                      onChange={(e) =>
                         patch({
-                          symbolSize: {
-                            height: project.symbolSize!.height,
-                            moduleDots,
-                          },
-                        }),
-                      "dots",
-                    )}
-                    {project.format !== "qrcode" &&
-                      num(
-                        "symbolHeight",
-                        t("symbolHeight"),
-                        project.symbolSize.height,
-                        (height) =>
+                          format: e.target.value as WarehouseProject["format"],
+                        })
+                      }
+                    >
+                      <option value="auto">{t("auto")}</option>
+                      <option value="code128">Code 128</option>
+                      <option value="qrcode">QR</option>
+                      {retail && (
+                        <>
+                          <option value="ean13">EAN-13</option>
+                          <option value="upca">UPC-A</option>
+                          <option value="ean8">EAN-8</option>
+                          <option value="none">{t("none")}</option>
+                        </>
+                      )}
+                    </select>
+                  </label>
+                  <label>
+                    {t("symbolSize")}
+                    <select
+                      aria-label={t("symbolSize")}
+                      disabled={project.format === "none"}
+                      value={project.symbolSize ? "custom" : "auto"}
+                      onChange={(e) =>
+                        patch({
+                          symbolSize:
+                            e.target.value === "auto"
+                              ? null
+                              : {
+                                  moduleDots:
+                                    firstSymbol?.moduleDots ??
+                                    (project.format === "qrcode" ? 4 : 3),
+                                  height:
+                                    Math.ceil(
+                                      (firstSymbol?.heightMm ??
+                                        Math.max(4, project.paper.height / 2)) *
+                                        1000,
+                                    ) / 1000,
+                                },
+                        })
+                      }
+                    >
+                      <option value="auto">{t("symbolAuto")}</option>
+                      <option value="custom">{t("symbolCustom")}</option>
+                    </select>
+                  </label>
+                </div>
+                {project.symbolSize && project.format !== "none" && (
+                  <>
+                    <div className="wh-fields">
+                      {num(
+                        "moduleDots",
+                        t("symbolModule"),
+                        project.symbolSize.moduleDots ??
+                          firstSymbol?.moduleDots ??
+                          3,
+                        (moduleDots) =>
                           patch({
                             symbolSize: {
-                              moduleDots:
-                                project.symbolSize!.moduleDots ??
-                                firstSymbol?.moduleDots ??
-                                3,
-                              height,
+                              height: project.symbolSize!.height,
+                              moduleDots,
                             },
                           }),
-                        "mm",
+                        "dots",
                       )}
-                  </div>
-                  <p className="hm-hint">{t("symbolSizeHelp")}</p>
-                </>
-              )}
-              {retail && <p className="hm-hint">{t("codeHelp")}</p>}
-              <div
-                className="wh-code-preview"
-                data-testid="warehouse-code-preview"
-              >
-                <h4>{t("symbolPreview")}</h4>
-                {result.error || metricsError ? (
-                  <p className="wh-error" role="alert">
-                    {result.error || metricsError}
-                  </p>
-                ) : project.format === "none" ? (
-                  <p className="hm-hint">{t("noCode")}</p>
-                ) : firstSymbol ? (
-                  <>
-                    <div className="wh-code-image">
-                      <img
-                        src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(firstSymbol.codeSvg)}`}
-                        alt={t("symbolPreview")}
-                        style={{ width: `${firstSymbol.widthMm}mm` }}
-                        data-width-mm={firstSymbol.widthMm}
-                        data-height-mm={firstSymbol.heightMm}
-                      />
+                      {project.format !== "qrcode" &&
+                        num(
+                          "symbolHeight",
+                          t("symbolHeight"),
+                          project.symbolSize.height,
+                          (height) =>
+                            patch({
+                              symbolSize: {
+                                moduleDots:
+                                  project.symbolSize!.moduleDots ??
+                                  firstSymbol?.moduleDots ??
+                                  3,
+                                height,
+                              },
+                            }),
+                          "mm",
+                        )}
                     </div>
-                    <p
-                      className="hm-hint"
-                      data-testid="warehouse-symbol-actual"
-                    >
-                      {t("symbolActual")} ·{" "}
-                      {{
-                        qrcode: "QR",
-                        code128: "Code 128",
-                        ean13: "EAN-13",
-                        ean8: "EAN-8",
-                        upca: "UPC-A",
-                      }[firstSymbol.format] || firstSymbol.format}{" "}
-                      · {firstSymbol.widthMm.toFixed(2)} ×{" "}
-                      {firstSymbol.heightMm.toFixed(2)} mm
-                      {" · "}
-                      {firstSymbol.moduleDots} {t("symbolDots")}
-                    </p>
+                    <p className="hm-hint">{t("symbolSizeHelp")}</p>
                   </>
-                ) : (
-                  <p className="hm-hint">{t("empty")}</p>
                 )}
-              </div>
-            </section>
+                {retail && <p className="hm-hint">{t("codeHelp")}</p>}
+                <div
+                  className="wh-code-preview"
+                  data-testid="warehouse-code-preview"
+                >
+                  <h4>{t("symbolPreview")}</h4>
+                  {result.error || metricsError ? (
+                    <p className="wh-error" role="alert">
+                      {result.error || metricsError}
+                    </p>
+                  ) : project.format === "none" ? (
+                    <p className="hm-hint">{t("noCode")}</p>
+                  ) : firstSymbol ? (
+                    <>
+                      <div className="wh-code-image">
+                        <img
+                          src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(firstSymbol.codeSvg)}`}
+                          alt={t("symbolPreview")}
+                          style={{ width: `${firstSymbol.widthMm}mm` }}
+                          data-width-mm={firstSymbol.widthMm}
+                          data-height-mm={firstSymbol.heightMm}
+                        />
+                      </div>
+                      <p
+                        className="hm-hint"
+                        data-testid="warehouse-symbol-actual"
+                      >
+                        {t("symbolActual")} ·{" "}
+                        {{
+                          qrcode: "QR",
+                          code128: "Code 128",
+                          ean13: "EAN-13",
+                          ean8: "EAN-8",
+                          upca: "UPC-A",
+                        }[firstSymbol.format] || firstSymbol.format}{" "}
+                        · {firstSymbol.widthMm.toFixed(2)} ×{" "}
+                        {firstSymbol.heightMm.toFixed(2)} mm
+                        {" · "}
+                        {firstSymbol.moduleDots} {t("symbolDots")}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="hm-hint">{t("empty")}</p>
+                  )}
+                </div>
+              </section>
+            </div>
           </section>
 
           {retail ? (
@@ -1426,300 +1430,317 @@ export function Warehouse({
               }
             />
           ) : (
-            <section className="wh-panel wh-label-panel">
-              {project.mode === "shelf" && <RackDiagram language={language} />}
+            <section className="wh-step">
               <h2>03 · {t("label")}</h2>
-              <div className="hm-tabs">
-                {(["shelf", "sku"] as const).map((mode) => (
-                  <button
-                    key={mode}
-                    data-mode={mode}
-                    aria-pressed={project.mode === mode}
-                    onClick={() => patch({ mode })}
-                  >
-                    {t(mode)}
-                  </button>
-                ))}
-              </div>
-              {project.mode === "shelf" && (
-                <>
-                  <div className="wh-fields wh-sequence-fields">
-                    <label>
-                      {t("zone")}
-                      <input
-                        value={sequence.zone}
-                        maxLength={20}
-                        onChange={(e) =>
-                          setSequence({ ...sequence, zone: e.target.value })
-                        }
-                      />
-                    </label>
-                    {(["start", "racks", "levels", "bins"] as const).map(
-                      (key) =>
-                        num(
-                          key,
-                          t(key === "start" ? "firstRack" : key),
-                          sequence[key],
-                          (n) => setSequence({ ...sequence, [key]: n }),
-                        ),
-                    )}
-                  </div>
-                  <button
-                    onClick={() => {
-                      try {
-                        updateItems(
-                          shelfItems(
-                            sequence.zone,
-                            sequence.start,
-                            sequence.racks,
-                            sequence.levels,
-                            sequence.bins,
-                          ),
-                        );
-                      } catch (e) {
-                        setNotice(fail(e));
-                      }
-                    }}
-                  >
-                    {t("generate")}
-                  </button>
-                </>
-              )}
-              <details
-                className="wh-import"
-                open={table.length ? true : undefined}
-              >
-                <summary>{t("import")}</summary>
-                <div className="hm-actions">
-                  <button onClick={() => csvFile.current?.click()}>
-                    {t("import")}
-                  </button>
-                  <button
-                    onClick={() =>
-                      run(() =>
-                        save("BarcodeMate-warehouse-sample.csv", sample, "csv"),
-                      )
-                    }
-                  >
-                    {t("sample")}
-                  </button>
+              <div className="wh-panel wh-label-panel">
+                {project.mode === "shelf" && (
+                  <RackDiagram language={language} />
+                )}
+                <div className="hm-tabs">
+                  {(["shelf", "sku"] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      data-mode={mode}
+                      aria-pressed={project.mode === mode}
+                      onClick={() => patch({ mode })}
+                    >
+                      {t(mode)}
+                    </button>
+                  ))}
                 </div>
-                <label>
-                  {t("paste")}
-                  <textarea
-                    value={csv}
-                    onChange={(e) => {
-                      setCsv(e.target.value);
-                      setTable([]);
-                    }}
-                    placeholder={sample}
-                    rows={4}
-                  />
-                </label>
-                <button onClick={() => stage(csv)}>{t("preview")}</button>
-                {table.length > 0 && (
+                {project.mode === "shelf" && (
                   <>
-                    <label className="hm-check">
-                      <input
-                        type="checkbox"
-                        checked={header}
-                        onChange={(e) => setHeader(e.target.checked)}
-                      />
-                      {t("header")}
-                    </label>
-                    <div className="wh-fields">
-                      {(["code", "name", "location", "copies"] as const).map(
-                        (key) => (
-                          <label key={key}>
-                            {t(key === "copies" ? "quantity" : key)}
-                            <select
-                              data-map={key}
-                              value={map[key]}
-                              onChange={(e) =>
-                                setMap({
-                                  ...map,
-                                  [key]: Number(e.target.value),
-                                })
-                              }
-                            >
-                              {key !== "code" && (
-                                <option value={-1}>{t("skip")}</option>
-                              )}
-                              {table[0].map((cell, i) => (
-                                <option key={i} value={i}>
-                                  {t("column")} {i + 1}
-                                  {header ? ` · ${cell}` : ""}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                        ),
+                    <div className="wh-fields wh-sequence-fields">
+                      <label>
+                        {t("zone")}
+                        <input
+                          value={sequence.zone}
+                          maxLength={20}
+                          onChange={(e) =>
+                            setSequence({ ...sequence, zone: e.target.value })
+                          }
+                        />
+                      </label>
+                      {(["start", "racks", "levels", "bins"] as const).map(
+                        (key) =>
+                          num(
+                            key,
+                            t(key === "start" ? "firstRack" : key),
+                            sequence[key],
+                            (n) => setSequence({ ...sequence, [key]: n }),
+                          ),
                       )}
                     </div>
-                    <div className="wh-table-scroll">
-                      <table>
-                        <tbody>
-                          {table.slice(0, 4).map((cells, i) => (
-                            <tr key={i}>
-                              {cells.map((cell, j) => (
-                                <td key={j}>{cell}</td>
-                              ))}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
                     <button
-                      className="hm-primary"
                       onClick={() => {
                         try {
-                          const items = importItems(table, map, header);
-                          const next = validateProject({
-                            ...project,
-                            lists: { ...project.lists, [project.mode]: items },
-                          });
-                          change(next);
-                          setTable([]);
-                          setCsv("");
-                          setListPage(0);
+                          updateItems(
+                            shelfItems(
+                              sequence.zone,
+                              sequence.start,
+                              sequence.racks,
+                              sequence.levels,
+                              sequence.bins,
+                            ),
+                          );
                         } catch (e) {
                           setNotice(fail(e));
                         }
                       }}
                     >
-                      {t("apply")}
+                      {t("generate")}
                     </button>
                   </>
                 )}
-              </details>
-              <div className="wh-table-scroll">
-                <table className="wh-items">
-                  <thead>
-                    <tr>
-                      {(
-                        [
-                          "code",
-                          "name",
-                          "location",
-                          "quantity",
-                          "remove",
-                        ] as const
-                      ).map((k) => (
-                        <th key={k}>{t(k)}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows
-                      .slice(listPage * 20, listPage * 20 + 20)
-                      .map((item, index) => (
-                        <tr key={item.id}>
-                          {(["code", "name", "location"] as const).map((k) => (
-                            <td key={k}>
-                              <input
-                                aria-label={`${t(k)} ${listPage * 20 + index + 1}`}
-                                value={item[k]}
-                                maxLength={
-                                  k === "code" ? 160 : k === "name" ? 120 : 80
-                                }
-                                onChange={(e) =>
-                                  updateItems(
-                                    rows.map((r) =>
-                                      r.id === item.id
-                                        ? { ...r, [k]: e.target.value }
-                                        : r,
-                                    ),
-                                  )
-                                }
-                              />
-                            </td>
-                          ))}
-                          <td>
-                            <label className="wh-quantity">
-                              <span className="wh-sr">
-                                {t("quantity") +
-                                  " " +
-                                  (listPage * 20 + index + 1)}
-                              </span>
-                              <AdjustmentInput
-                                integer
-                                value={item.copies}
-                                onChange={(n) =>
-                                  updateItems(
-                                    rows.map((r) =>
-                                      r.id === item.id
-                                        ? { ...r, copies: n }
-                                        : r,
-                                    ),
-                                  )
-                                }
-                              />
-                            </label>
-                          </td>
-                          <td>
-                            <button
-                              aria-label={t("remove") + " " + item.code}
-                              onClick={() => {
-                                updateItems(
-                                  rows.filter((r) => r.id !== item.id),
-                                );
-                                setListPage(
-                                  Math.min(
-                                    listPage,
-                                    Math.max(
-                                      0,
-                                      Math.ceil((rows.length - 1) / 20) - 1,
-                                    ),
-                                  ),
-                                );
-                              }}
-                            >
-                              ×
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
-              </div>
-              <div className="hm-actions">
-                <button
-                  disabled={rows.length >= 1000}
-                  onClick={() => {
-                    updateItems([
-                      ...rows,
-                      {
-                        id: crypto.randomUUID(),
-                        code: `SKU-${String(rows.length + 1).padStart(3, "0")}`,
-                        name: "",
-                        location: "",
-                        copies: 1,
-                      },
-                    ]);
-                    setListPage(Math.floor(rows.length / 20));
-                  }}
+                <details
+                  className="wh-import"
+                  open={table.length ? true : undefined}
                 >
-                  {t("addRow")}
-                </button>
-                {rows.length > 20 && (
-                  <>
-                    <button
-                      disabled={listPage === 0}
-                      onClick={() => setListPage(listPage - 1)}
-                    >
-                      ←
+                  <summary>{t("import")}</summary>
+                  <div className="hm-actions">
+                    <button onClick={() => csvFile.current?.click()}>
+                      {t("import")}
                     </button>
-                    <span>
-                      {listPage + 1} / {Math.ceil(rows.length / 20)}
-                    </span>
                     <button
-                      disabled={(listPage + 1) * 20 >= rows.length}
-                      onClick={() => setListPage(listPage + 1)}
+                      onClick={() =>
+                        run(() =>
+                          save(
+                            "BarcodeMate-warehouse-sample.csv",
+                            sample,
+                            "csv",
+                          ),
+                        )
+                      }
                     >
-                      →
+                      {t("sample")}
                     </button>
-                  </>
-                )}
+                  </div>
+                  <label>
+                    {t("paste")}
+                    <textarea
+                      value={csv}
+                      onChange={(e) => {
+                        setCsv(e.target.value);
+                        setTable([]);
+                      }}
+                      placeholder={sample}
+                      rows={4}
+                    />
+                  </label>
+                  <button onClick={() => stage(csv)}>{t("preview")}</button>
+                  {table.length > 0 && (
+                    <>
+                      <label className="hm-check">
+                        <input
+                          type="checkbox"
+                          checked={header}
+                          onChange={(e) => setHeader(e.target.checked)}
+                        />
+                        {t("header")}
+                      </label>
+                      <div className="wh-fields">
+                        {(["code", "name", "location", "copies"] as const).map(
+                          (key) => (
+                            <label key={key}>
+                              {t(key === "copies" ? "quantity" : key)}
+                              <select
+                                data-map={key}
+                                value={map[key]}
+                                onChange={(e) =>
+                                  setMap({
+                                    ...map,
+                                    [key]: Number(e.target.value),
+                                  })
+                                }
+                              >
+                                {key !== "code" && (
+                                  <option value={-1}>{t("skip")}</option>
+                                )}
+                                {table[0].map((cell, i) => (
+                                  <option key={i} value={i}>
+                                    {t("column")} {i + 1}
+                                    {header ? ` · ${cell}` : ""}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          ),
+                        )}
+                      </div>
+                      <div className="wh-table-scroll">
+                        <table>
+                          <tbody>
+                            {table.slice(0, 4).map((cells, i) => (
+                              <tr key={i}>
+                                {cells.map((cell, j) => (
+                                  <td key={j}>{cell}</td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                      <button
+                        className="hm-primary"
+                        onClick={() => {
+                          try {
+                            const items = importItems(table, map, header);
+                            const next = validateProject({
+                              ...project,
+                              lists: {
+                                ...project.lists,
+                                [project.mode]: items,
+                              },
+                            });
+                            change(next);
+                            setTable([]);
+                            setCsv("");
+                            setListPage(0);
+                          } catch (e) {
+                            setNotice(fail(e));
+                          }
+                        }}
+                      >
+                        {t("apply")}
+                      </button>
+                    </>
+                  )}
+                </details>
+                <div className="wh-table-scroll">
+                  <table className="wh-items">
+                    <thead>
+                      <tr>
+                        {(
+                          [
+                            "code",
+                            "name",
+                            "location",
+                            "quantity",
+                            "remove",
+                          ] as const
+                        ).map((k) => (
+                          <th key={k}>{t(k)}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows
+                        .slice(listPage * 20, listPage * 20 + 20)
+                        .map((item, index) => (
+                          <tr key={item.id}>
+                            {(["code", "name", "location"] as const).map(
+                              (k) => (
+                                <td key={k}>
+                                  <input
+                                    aria-label={`${t(k)} ${listPage * 20 + index + 1}`}
+                                    value={item[k]}
+                                    maxLength={
+                                      k === "code"
+                                        ? 160
+                                        : k === "name"
+                                          ? 120
+                                          : 80
+                                    }
+                                    onChange={(e) =>
+                                      updateItems(
+                                        rows.map((r) =>
+                                          r.id === item.id
+                                            ? { ...r, [k]: e.target.value }
+                                            : r,
+                                        ),
+                                      )
+                                    }
+                                  />
+                                </td>
+                              ),
+                            )}
+                            <td>
+                              <label className="wh-quantity">
+                                <span className="wh-sr">
+                                  {t("quantity") +
+                                    " " +
+                                    (listPage * 20 + index + 1)}
+                                </span>
+                                <AdjustmentInput
+                                  integer
+                                  value={item.copies}
+                                  onChange={(n) =>
+                                    updateItems(
+                                      rows.map((r) =>
+                                        r.id === item.id
+                                          ? { ...r, copies: n }
+                                          : r,
+                                      ),
+                                    )
+                                  }
+                                />
+                              </label>
+                            </td>
+                            <td>
+                              <button
+                                aria-label={t("remove") + " " + item.code}
+                                onClick={() => {
+                                  updateItems(
+                                    rows.filter((r) => r.id !== item.id),
+                                  );
+                                  setListPage(
+                                    Math.min(
+                                      listPage,
+                                      Math.max(
+                                        0,
+                                        Math.ceil((rows.length - 1) / 20) - 1,
+                                      ),
+                                    ),
+                                  );
+                                }}
+                              >
+                                ×
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="hm-actions">
+                  <button
+                    disabled={rows.length >= 1000}
+                    onClick={() => {
+                      updateItems([
+                        ...rows,
+                        {
+                          id: crypto.randomUUID(),
+                          code: `SKU-${String(rows.length + 1).padStart(3, "0")}`,
+                          name: "",
+                          location: "",
+                          copies: 1,
+                        },
+                      ]);
+                      setListPage(Math.floor(rows.length / 20));
+                    }}
+                  >
+                    {t("addRow")}
+                  </button>
+                  {rows.length > 20 && (
+                    <>
+                      <button
+                        disabled={listPage === 0}
+                        onClick={() => setListPage(listPage - 1)}
+                      >
+                        ←
+                      </button>
+                      <span>
+                        {listPage + 1} / {Math.ceil(rows.length / 20)}
+                      </span>
+                      <button
+                        disabled={(listPage + 1) * 20 >= rows.length}
+                        onClick={() => setListPage(listPage + 1)}
+                      >
+                        →
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
             </section>
           )}

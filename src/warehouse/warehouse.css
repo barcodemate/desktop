@@ -278,9 +278,14 @@
   padding: 18px;
   min-width: 0;
 }
-.wh-panel h2 {
-  font-size: 17px;
-  margin-bottom: 12px;
+.wh-step {
+  min-width: 0;
+}
+.wh-step > h2,
+.wh-preview-heading h2 {
+  font-size: 14px;
+  font-weight: 700;
+  margin: 0 0 8px;
 }
 .wh-root label {
   display: flex;
@@ -338,6 +343,12 @@
   justify-content: space-between;
   gap: 8px;
   align-items: baseline;
+}
+.wh-preview-heading h2 {
+  margin: 0;
+}
+.wh-preview-heading {
+  margin-bottom: 8px;
 }
 .wh-preview-heading span {
   margin-inline-start: auto;
