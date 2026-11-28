@@ -3,6 +3,27 @@ import type { WarehouseKey } from "../warehouse/i18n";
 import type { HomeKey } from "../home/i18n";
 
 const en = {
+  sku: "SKU",
+  shopifyImportHelp:
+    "In Shopify admin, open Products, choose Export and pick the plain CSV file. Drop that file here as it is: titles, sizes, colours, prices, SKUs and barcodes are read for you. Up to 1,000 variants.",
+  shopifyDetected:
+    "This is a Shopify product export. Each variant becomes one label with its product title, options and price.",
+  shopifySource: "Print as the barcode",
+  shopifySourceBarcode: "The Barcode field, or the SKU when it is empty",
+  shopifySourceSku: "The SKU, or the Barcode field when it is empty",
+  shopifySkipped: "{0} variants have neither a SKU nor a barcode and are left out.",
+  shopifyDuplicates: "More than one variant shares these codes:",
+  shopifyTooMany:
+    "This export has more than 1,000 variants. In Shopify admin, filter or tick the products you need and export only those.",
+  orderTitle: "Print the quantities on an order",
+  orderHelp:
+    "Paste the SKU and quantity of each line you received, or the purchase order columns (SKU, Barcode, Supplier SKU, Quantity). Matching products are selected with that many labels; everything else is set to zero.",
+  orderPaste: "SKU or barcode, then quantity",
+  orderApply: "Apply quantities",
+  orderResult: "{0} products matched, {1} labels.",
+  orderMissing: "Not in your list:",
+  shopifyQuantityError:
+    "Each line needs a SKU or barcode and a whole number of labels.",
   products: "Products",
   template: "Label template",
   product: "Product sticker",
@@ -73,6 +94,26 @@ const en = {
 };
 export type RetailKey = keyof typeof en;
 const zh: Record<RetailKey, string> = {
+  sku: "货号（SKU）",
+  shopifyImportHelp:
+    "在 Shopify 后台打开“商品”，点“导出”，选普通 CSV 文件。把导出的文件原样放进来：商品名、尺码颜色、价格、货号和条码会自动读出。最多 1,000 个规格。",
+  shopifyDetected:
+    "这是 Shopify 导出的商品表。每个规格一张标签，带商品名、规格和价格。",
+  shopifySource: "条码里印什么",
+  shopifySourceBarcode: "条码（Barcode）栏，为空时用货号",
+  shopifySourceSku: "货号（SKU），为空时用条码栏",
+  shopifySkipped: "有 {0} 个规格既没有货号也没有条码，已略过。",
+  shopifyDuplicates: "这些编码被多个规格共用：",
+  shopifyTooMany:
+    "这份导出超过 1,000 个规格。请在 Shopify 后台先筛选或勾选要打的商品，只导出这些。",
+  orderTitle: "按进货数量打印",
+  orderHelp:
+    "粘贴每一行的货号和实收数量，或粘贴进货单的几列（SKU、Barcode、Supplier SKU、Quantity）。对得上的商品会被勾选并按数量打印，其余商品数量设为 0。",
+  orderPaste: "货号或条码，后面跟数量",
+  orderApply: "套用数量",
+  orderResult: "对上 {0} 个商品，共 {1} 张标签。",
+  orderMissing: "清单里找不到：",
+  shopifyQuantityError: "每一行需要一个货号或条码，以及整数的张数。",
   products: "商品",
   template: "标签模板",
   product: "商品贴纸",
@@ -135,6 +176,26 @@ const zh: Record<RetailKey, string> = {
 };
 const hant: Record<RetailKey, string> = {
   ...zh,
+  sku: "貨號（SKU）",
+  shopifyImportHelp:
+    "在 Shopify 後台開啟「商品」，點「匯出」，選一般 CSV 檔。把匯出的檔案原樣放進來：商品名稱、尺寸顏色、價格、貨號和條碼會自動讀出。最多 1,000 個款式。",
+  shopifyDetected:
+    "這是 Shopify 匯出的商品表。每個款式一張標籤，帶商品名稱、款式和價格。",
+  shopifySource: "條碼內容",
+  shopifySourceBarcode: "條碼（Barcode）欄，空白時使用貨號",
+  shopifySourceSku: "貨號（SKU），空白時使用條碼欄",
+  shopifySkipped: "有 {0} 個款式既沒有貨號也沒有條碼，已略過。",
+  shopifyDuplicates: "這些編碼被多個款式共用：",
+  shopifyTooMany:
+    "這份匯出超過 1,000 個款式。請在 Shopify 後台先篩選或勾選要列印的商品，只匯出這些。",
+  orderTitle: "按進貨數量列印",
+  orderHelp:
+    "貼上每一列的貨號和實收數量，或貼上採購單的幾欄（SKU、Barcode、Supplier SKU、Quantity）。對得上的商品會被勾選並按數量列印，其餘商品數量設為 0。",
+  orderPaste: "貨號或條碼，後面接數量",
+  orderApply: "套用數量",
+  orderResult: "對上 {0} 個商品，共 {1} 張標籤。",
+  orderMissing: "清單裡找不到：",
+  shopifyQuantityError: "每一列需要一個貨號或條碼，以及整數的張數。",
   products: "商品",
   template: "標籤範本",
   product: "商品貼紙",

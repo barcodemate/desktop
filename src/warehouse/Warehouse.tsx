@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   newWarehouse,
   newRetail,
+  newShopify,
+  shopifyRolls,
   validateProject,
   renderWarehouse,
   sampleProject,
@@ -23,6 +25,7 @@ import {
 import { RETAIL_STORE, printableItems } from "../retail/model";
 import { retailText, type RetailKey } from "../retail/i18n";
 import { RetailEditor, retailSample } from "../retail/RetailEditor";
+import { SHOPIFY_STORE, shopifySample } from "../retail/shopify";
 import { RackDiagram } from "./RackDiagram";
 import { PrinterIcon } from "./PrinterIcon";
 import { ZebraPrinter } from "./ZebraPrinter";
@@ -42,24 +45,40 @@ const sample =
 export function Warehouse({
   language,
   desktop,
-  retail = false,
+  retail: plainRetail = false,
+  shopify = false,
+  heading,
+  description,
 }: {
   language: string;
   desktop?: DesktopAPI;
   retail?: boolean;
+  // The Shopify entry is the retail tool with its own list, sizes and import.
+  shopify?: boolean;
+  heading?: string;
+  description?: string;
 }) {
+  const retail = plainRetail || shopify;
   const t = (key: WarehouseKey | HomeKey | RetailKey) =>
     retail
       ? retailText(language, key)
       : text(language, key as WarehouseKey | HomeKey);
-  const store = retail ? RETAIL_STORE : STORE;
+  const store = shopify ? SHOPIFY_STORE : retail ? RETAIL_STORE : STORE;
   const LAYOUT_VERSION = `${store}.layout-version`;
   const SCREEN_SCALE = `${store}.screen-scale.v1`;
   const EDITOR_WIDTH = `${store}.editor-width.v1`;
   const newProject = () =>
-    retail ? newRetail(language, t("sampleName")) : newWarehouse();
+    shopify
+      ? newShopify(language)
+      : retail
+        ? newRetail(language, t("sampleName"))
+        : newWarehouse();
   const loadError = useRef(false);
-  const filename = retail ? "BarcodeMate-retail" : "BarcodeMate-warehouse";
+  const filename = shopify
+    ? "BarcodeMate-shopify"
+    : retail
+      ? "BarcodeMate-retail"
+      : "BarcodeMate-warehouse";
   const [incomingRetail, setIncomingRetail] = useState<{ text: string } | null>(
     null,
   );
@@ -589,9 +608,12 @@ export function Warehouse({
                 </svg>
               </button>
             )}
-            <h1>{t(retail ? "supermarket" : "warehouse")}</h1>
+            <h1>{heading ?? t(retail ? "supermarket" : "warehouse")}</h1>
           </div>
-          <p>{t(retail ? "supermarketDescription" : "warehouseDescription")}</p>
+          <p>
+            {description ??
+              t(retail ? "supermarketDescription" : "warehouseDescription")}
+          </p>
         </div>
         <div className="hm-actions">
           <span className="hm-autosave">{stored ? t("local") : ""}</span>
@@ -664,7 +686,9 @@ export function Warehouse({
           e.target.value = "";
           if (f)
             void run(async () => {
-              if (f.size > 2_000_000) throw new WarehouseError("importError");
+              // A Shopify export carries every product description.
+              if (f.size > (shopify ? 20_000_000 : 2_000_000))
+                throw new WarehouseError("importError");
               const input = await f.text();
               if (retail) setIncomingRetail({ text: input });
               else stage(input);
@@ -1109,12 +1133,21 @@ export function Warehouse({
                 }}
               >
                 <option value="custom">{t("custom")}</option>
+                {shopify &&
+                  project.printer !== "office" &&
+                  shopifyRolls.map(([key, name]) => (
+                    <option key={key} value={key}>
+                      {name} · {presets[key].width} × {presets[key].height} mm
+                    </option>
+                  ))}
                 {(project.printer === "office"
                   ? ["a4", "letter"]
                   : ["roll-1", "roll-2", "roll-3", "roll-102x152"]
                 ).map((key) => (
                   <option key={key} value={key}>
-                    {key === "a4"
+                    {shopify && key === "letter"
+                      ? "Avery 5160 · Letter"
+                      : key === "a4"
                       ? "A4"
                       : key === "letter"
                         ? "Letter"
@@ -1344,6 +1377,7 @@ export function Warehouse({
           {retail ? (
             <RetailEditor
               project={project}
+              shopify={shopify}
               language={language}
               onChange={change}
               onNotice={setNotice}
@@ -1351,7 +1385,9 @@ export function Warehouse({
               onPickFile={() => csvFile.current?.click()}
               onSample={() =>
                 void run(() =>
-                  save("BarcodeMate-retail-sample.csv", retailSample, "csv"),
+                  shopify
+                    ? save("Shopify-products-sample.csv", shopifySample, "csv")
+                    : save("BarcodeMate-retail-sample.csv", retailSample, "csv"),
                 )
               }
             />

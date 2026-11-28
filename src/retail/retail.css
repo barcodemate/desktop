@@ -67,3 +67,13 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* The Shopify entry ends with a line inviting requests the tool does not cover. */
+.shopify-contact {
+  margin: 18px 0 0;
+  font-size: 14px;
+}
+.shopify-contact a {
+  text-decoration: underline;
+  font-weight: 600;
+}

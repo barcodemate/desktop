@@ -166,6 +166,38 @@ export const presets: Record<string, Paper> = {
     gapY: 0,
   },
 };
+// Single labels on a roll, named after the stock Shopify sellers already own.
+// 1 × 1 in (Dymo 30332) and 2.25 × 0.75 in are absent on purpose: the retail
+// layouts cannot fit a name, a price and a barcode on them yet.
+const single = (width: number, height: number): Paper => ({
+  medium: "roll",
+  pageWidth: width,
+  pageHeight: height,
+  width,
+  height,
+  columns: 1,
+  rows: 1,
+  left: 0,
+  top: 0,
+  gapX: 0,
+  gapY: 3,
+});
+export const shopifyRolls: [string, string][] = [
+  ["label-54x25", "Dymo 30336"],
+  ["label-89x28", "Dymo 30252"],
+  ["label-57x32", "Dymo 30334 · Zebra 2.25 × 1.25 in"],
+  ["label-51x25", "Zebra 2 × 1 in"],
+  ["label-76x25", "Zebra 3 × 1 in"],
+  ["label-76x51", "Zebra 3 × 2 in"],
+];
+Object.assign(presets, {
+  "label-54x25": single(54, 25.4),
+  "label-89x28": single(88.9, 28.6),
+  "label-57x32": single(57.15, 31.75),
+  "label-51x25": single(50.8, 25.4),
+  "label-76x25": single(76.2, 25.4),
+  "label-76x51": single(76.2, 50.8),
+});
 export function normalizePaper(p: Paper): Paper {
   return { ...p };
 }
@@ -273,6 +305,26 @@ export function newRetail(
           },
         }),
       ],
+    },
+  };
+}
+export function newShopify(locale = "en"): WarehouseProject {
+  const tee = (size: string, code: string, copies: number) =>
+    retailItem({
+      code,
+      name: "Classic tee",
+      location: code,
+      copies,
+      retail: { ...blankRetail(), price: "24.00", unit: `Black / ${size}` },
+    });
+  return {
+    ...newRetail(locale),
+    printer: "thermal",
+    paper: { ...presets["label-54x25"] },
+    retail: { template: "product", currency: "USD", locale },
+    lists: {
+      shelf: [],
+      sku: [tee("S", "TEE-BLK-S", 2), tee("M", "TEE-BLK-M", 3)],
     },
   };
 }
