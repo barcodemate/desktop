@@ -12,12 +12,16 @@ async function previewImage(file:File):Promise<string>{
  const bitmap=await createImageBitmap(file,{resizeWidth:360,resizeQuality:'low'});
  try{const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;canvas.getContext('2d')!.drawImage(bitmap,0,0);const url=canvas.toDataURL('image/jpeg',.65);canvas.width=canvas.height=0;return url;}finally{bitmap.close()}
 }
-export function mountFeedback(root:HTMLElement,options:{language:string;source:'website'|'desktop';version?:string;request:FeedbackRequest;imageUrl:(id:string,index:number,thumbnail:boolean)=>string|Promise<string>}):()=>void {
+export function mountFeedback(root:HTMLElement,options:{language:string;source:'website'|'desktop';version?:string;request:FeedbackRequest;imageUrl:(id:string,index:number,thumbnail:boolean)=>string|Promise<string>;
+ /** Cards the host page already has (answered feedback), shown after people's own entries. */
+ extras?:HTMLElement[];
+ /** Where cards go that do not fit beside the form. Hidden, with its section, while it is empty. */
+ overflow?:HTMLElement}):()=>void {
  const t=(key:FeedbackKey)=>feedbackText(options.language,key),e=(key:FeedbackKey)=>escape(t(key));
  let active=true,uploads:{file:File;preview:string}[]=[],preparing=false,sending=false,generation=0,entries:Entry[]=[];
  const inMemory=receipts();
  root.classList.add('fb-root');root.dir=['ar','fa','he'].includes(options.language)?'rtl':'ltr';
- root.innerHTML=`<div class="fb-layout"><section class="fb-panel"><h2>${e('form')}</h2><form class="fb-form"><label>${e('title')}<input name="title" maxlength="100" required></label><label>${e('text')}<textarea name="text" maxlength="5000" rows="6" required></textarea></label><div class="fb-two"><label>${e('name')}<input name="nickname" maxlength="60" autocomplete="nickname"></label><label>${e('email')}<input type="email" name="email" maxlength="254" autocomplete="email"></label></div><fieldset><legend>${e('visibility')}</legend><label class="fb-choice"><input type="radio" name="visibility" value="private" checked>${e('private')}</label><label class="fb-choice"><input type="radio" name="visibility" value="public">${e('public')}</label><p class="fb-visibility-note">${e('privateNote')}</p></fieldset><label>${e('image')}<input name="image" type="file" multiple accept="image/png,image/jpeg,image/webp" aria-describedby="fb-image-hint"></label><p id="fb-image-hint" class="fb-muted">${e('imageHint')}</p><div class="fb-image-preview" hidden></div><label class="fb-trap" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off"></label><details class="fb-privacy"><summary>${e('privacyTitle')}</summary><p class="fb-muted">${e('privacy')}</p></details><button class="fb-submit" type="submit">${e('send')}</button><p class="fb-status" role="status" aria-live="polite"></p></form></section><section class="fb-board"><div class="fb-board-heading"><h2>${e('board')}</h2><button class="fb-refresh" type="button">${e('refresh')}</button></div><p class="fb-load-status" role="status">${e('loading')}</p><div class="fb-entries"></div><button class="fb-more" type="button" hidden>${e('more')}</button><section class="fb-mine"><h3>${e('mine')}</h3><p class="fb-muted">${e('receiptNote')}</p><div class="fb-receipts"></div></section></section></div>`;
+ root.innerHTML=`<div class="fb-layout"><section class="fb-panel"><h2>${e('form')}</h2><form class="fb-form"><label>${e('title')}<input name="title" maxlength="100" required></label><label>${e('text')}<textarea name="text" maxlength="5000" rows="6" required></textarea></label><div class="fb-two"><label>${e('name')}<input name="nickname" maxlength="60" autocomplete="nickname"></label><label>${e('email')}<input type="email" name="email" maxlength="254" autocomplete="email"></label></div><fieldset><legend>${e('visibility')}</legend><label class="fb-choice"><input type="radio" name="visibility" value="public" checked>${e('public')}</label><label class="fb-choice"><input type="radio" name="visibility" value="private">${e('private')}</label><p class="fb-visibility-note">${e('publicNote')}</p></fieldset><label>${e('image')}<input name="image" type="file" multiple accept="image/png,image/jpeg,image/webp" aria-describedby="fb-image-hint"></label><p id="fb-image-hint" class="fb-muted">${e('imageHint')}</p><div class="fb-image-preview" hidden></div><label class="fb-trap" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off"></label><details class="fb-privacy"><summary>${e('privacyTitle')}</summary><p class="fb-muted">${e('privacy')}</p></details><button class="fb-submit" type="submit">${e('send')}</button><p class="fb-status" role="status" aria-live="polite"></p></form></section><section class="fb-board"><div class="fb-board-heading"><h2>${e('board')}</h2></div><p class="fb-load-status" role="status">${e('loading')}</p><div class="fb-entries"></div><button class="fb-more" type="button" hidden>${e('more')}</button><section class="fb-mine"><h3>${e('mine')}</h3><p class="fb-muted">${e('receiptNote')}</p><div class="fb-receipts"></div></section></section></div>`;
  const form=root.querySelector('form')!,submit=root.querySelector<HTMLButtonElement>('.fb-submit')!,status=root.querySelector<HTMLElement>('.fb-status')!,listStatus=root.querySelector<HTMLElement>('.fb-load-status')!,list=root.querySelector<HTMLElement>('.fb-entries')!,more=root.querySelector<HTMLButtonElement>('.fb-more')!;
  const input=(name:string)=>form.elements.namedItem(name) as HTMLInputElement;
  const preview=root.querySelector<HTMLElement>('.fb-image-preview')!;
@@ -34,22 +38,44 @@ export function mountFeedback(root:HTMLElement,options:{language:string;source:'
    const at=inMemory.indexOf(item);if(at>=0)inMemory.splice(at,1);saveReceipts();if(active){mine();status.textContent=t('withdrawn');await load(false)}
   }catch{if(active){status.textContent=t('withdrawError');btn.disabled=false}}
  }
- function disposeGalleries(){for(const gallery of list.querySelectorAll('.fb-gallery'))gallery.dispatchEvent(new Event('feedback:dispose'));}
- function render(){disposeGalleries();list.replaceChildren();for(const item of entries){
+ const extras=options.extras||[],overflow=options.overflow,panel=root.querySelector<HTMLElement>('.fb-panel')!,board=root.querySelector<HTMLElement>('.fb-board')!;
+ let cards:HTMLElement[]=[];
+ function disposeGalleries(){for(const card of cards)for(const gallery of card.querySelectorAll('.fb-gallery'))gallery.dispatchEvent(new Event('feedback:dispose'));}
+ /**
+  * As many cards beside the form as its height allows, the rest below under
+  * "more". Stacked on a narrow screen there is no form to match, so two stay.
+  * Without somewhere to put the rest, every card stays in the list.
+  */
+ function arrange(){
+  const all=[...cards,...extras];
+  if(!overflow)list.replaceChildren(...all);
+  else{
+   list.replaceChildren();overflow.replaceChildren();
+   const stacked=board.offsetTop>=panel.offsetTop+panel.offsetHeight-1;
+   // Each card in turn is tried beside the form; one that would overshoot goes below, and a shorter one after it may still fit.
+   for(const card of all){
+    list.append(card);
+    if(list.children.length>1&&(stacked?list.children.length>2:board.offsetHeight>panel.offsetHeight))overflow.append(card);
+   }
+   const section=overflow.closest<HTMLElement>('section');if(section)section.hidden=overflow.children.length===0;
+  }
+  if(all.length&&listStatus.textContent===t('empty'))listStatus.textContent='';
+ }
+ function render(){disposeGalleries();cards=[];for(const item of entries){
   if(!/^[a-f0-9]{32}$/.test(item.id))continue;
   const card=document.createElement('article');card.className='fb-card';card.dataset.feedback=item.id;
   const when=new Date(item.createdAt);const date=Number.isFinite(when.getTime())?when.toLocaleDateString(options.language):'';
-  card.innerHTML=`<p class="fb-meta">${escape(item.nickname||t('anonymous'))} · ${escape(date)} · ${escape(t(item.source==='desktop'?'desktop':'website'))}${item.version?' '+escape(item.version):''}</p><h3>${escape(item.title)}</h3><p class="fb-content">${escape(item.text)}</p>`;
+  card.innerHTML=`<p class="fb-meta">${escape(date)} · ${escape(t(item.source==='desktop'?'desktop':'website'))}${item.version?' '+escape(item.version):''}</p><h3>${escape(item.title)}</h3><p class="fb-content">${escape(item.text)}</p>`;
   const count=item.imageCount??(item.image?1:0);
   if(Number.isSafeInteger(count)&&count>0)card.append(createGallery({count,label:t('image'),previous:t('previous'),next:t('next'),close:t('close'),url:(index,thumb)=>options.imageUrl(item.id,index,thumb),active:()=>active}));
-  list.append(card);
- }}
+  cards.push(card);
+ }arrange();}
  async function load(append:boolean){
   const thisGeneration=++generation;more.disabled=true;listStatus.textContent=t('loading');
   try{const last=append?entries.at(-1)?.id:undefined;const r=await options.request('GET',last?'?before='+last:'');
    if(!active||generation!==thisGeneration)return;if(r.status!==200||!Array.isArray(r.data.entries))throw Error();
    if(!r.data.enabled){listStatus.textContent=t('unavailable');submit.disabled=true;return}
-   const fetched=r.data.entries as Entry[];entries=append?[...entries,...fetched]:fetched;render();listStatus.textContent=entries.length?'':t('empty');more.hidden=fetched.length<20;
+   const fetched=r.data.entries as Entry[];entries=append?[...entries,...fetched]:fetched;listStatus.textContent=entries.length||extras.length?'':t('empty');render();more.hidden=fetched.length<20;
   }catch{if(active&&generation===thisGeneration)listStatus.textContent=t('unavailable')}finally{if(active)more.disabled=false}
  }
  for(const radio of root.querySelectorAll<HTMLInputElement>('input[name=visibility]'))radio.onchange=()=>{root.querySelector('.fb-visibility-note')!.textContent=t(radio.value==='public'?'publicNote':'privateNote')};
@@ -70,9 +96,12 @@ export function mountFeedback(root:HTMLElement,options:{language:string;source:'
    if(!active)return;if(r.status!==201){status.textContent=t(r.status===429?'rate':r.status===503?'unavailable':'error');return}
    if(!/^[a-f0-9]{32}$/.test(r.data.id)||!/^[a-f0-9]{64}$/.test(r.data.token))throw Error();
    inMemory.unshift({id:r.data.id,token:r.data.token,title,visibility});inMemory.splice(30);saveReceipts();mine();
-   form.reset();uploads=[];previews();root.querySelector('.fb-visibility-note')!.textContent=t('privateNote');status.textContent=t('sent');await load(false);
+   form.reset();uploads=[];previews();root.querySelector('.fb-visibility-note')!.textContent=t('publicNote');status.textContent=t('sent');await load(false);
   }catch{if(active)status.textContent=t('error')}finally{if(active){sending=false;updateButton()}}
  };
- root.querySelector<HTMLButtonElement>('.fb-refresh')!.onclick=()=>void load(false);more.onclick=()=>void load(true);mine();void load(false);
- return()=>{active=false;selection++;generation++;uploads=[];disposeGalleries();root.replaceChildren()};
+ more.onclick=()=>void load(true);mine();arrange();void load(false);
+ // The form grows and shrinks (pictures chosen, a note changing length, the window resized), and pictures in cards arrive late.
+ const watch=typeof ResizeObserver==='undefined'?null:new ResizeObserver(()=>{if(active)arrange()});watch?.observe(panel);
+ for(const image of extras.flatMap(card=>[...card.querySelectorAll('img')]))if(!image.complete)image.addEventListener('load',()=>{if(active)arrange()},{once:true});
+ return()=>{active=false;watch?.disconnect();selection++;generation++;uploads=[];disposeGalleries();root.replaceChildren()};
 }

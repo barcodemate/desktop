@@ -27,7 +27,7 @@ test('desktop submits only explicitly, uses IPC for images, and withdraws public
  const app=await electron.launch({...process.env.BARCODEMATE_EXECUTABLE?{executablePath:process.env.BARCODEMATE_EXECUTABLE,args:[]}:{args:['.']},env:{...process.env,BARCODEMATE_TEST_DIR:temp,BARCODEMATE_FEEDBACK_API:endpoint,BARCODEMATE_HOME_API:''}});
  try{
   const page=await app.firstWindow();await page.waitForSelector('h1');await page.locator('#language-select').selectOption('en');expect(calls).toBe(0);
-  await page.locator('[data-workspace=feedback]').click();await expect(page.locator('.fb-submit')).toBeVisible();await expect(page.locator('input[value=private]')).toBeChecked();expect(await page.locator('input[value=private]').evaluate(e=>e.getBoundingClientRect().width)).toBeLessThan(24);
+  await page.locator('[data-workspace=feedback]').click();await expect(page.locator('.fb-submit')).toBeVisible();await expect(page.locator('input[value=public]')).toBeChecked();expect(await page.locator('input[value=private]').evaluate(e=>e.getBoundingClientRect().width)).toBeLessThan(24);
   await page.locator('input[name=title]').fill('Desktop private acceptance');await page.locator('textarea[name=text]').fill('An idea');await page.locator('.fb-submit').click();await expect(page.locator('.fb-receipt')).toHaveCount(1);expect(items.size).toBe(1);
   const first=[...items.values()][0];expect(first.source).toBe('desktop');expect(first.version).toMatch(/^\d+\.\d+\.\d+$/);await expect(page.locator('.fb-card')).toHaveCount(0);
   await page.locator('input[name=title]').fill('Desktop public acceptance');await page.locator('textarea[name=text]').fill('Please improve labels.');await page.locator('input[value=public]').check();
