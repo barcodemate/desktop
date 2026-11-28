@@ -798,7 +798,13 @@ export function Warehouse({
                     <PrinterIcon thermal={kind !== "office"} />
                     <span className="wh-printer-copy">
                       <strong>
-                        {t(kind === "zebra" ? "zebraDirect" : kind)}
+                        {t(
+                          kind !== "zebra"
+                            ? kind
+                            : desktop
+                              ? "zebraDirect"
+                              : "zebraDirectWeb",
+                        )}
                       </strong>
                       <span>
                         {t(`${kind}Help`)
