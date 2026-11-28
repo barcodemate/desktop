@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { parseTable } from "../core/batch";
 import { catalog } from "../core/model";
 import {
-  DASH, DPIS, DesignError, LIMITS, QUIET_MOST, dotsPerMm, fitBarcode, freeSpot, leastModule, fill, labelCount, labelDocument, monochrome, toneOf, CUT, TONES, move, newElement, newId, newLabel, printDpi, renderLabel, resize, restack, snapLines, standardQuiet, tableFrom, validateLabel,
+  DASH, DPIS, DesignError, labelOnPaper, LIMITS, QUIET_MOST, dotsPerMm, fitBarcode, freeSpot, leastModule, fill, labelCount, labelDocument, monochrome, toneOf, CUT, TONES, move, newElement, newId, newLabel, printDpi, renderLabel, resize, restack, snapLines, standardQuiet, tableFrom, validateLabel,
   type BarcodeElement, type Dpi, type Element, type ImageElement, type Handle, type Issue, type Kind, type Label, type Rotation, type ShapeElement, type Stack, type TextElement,
 } from "./core";
 import { designText, type DesignKey } from "./i18n";
@@ -43,6 +43,7 @@ const same = (a: Label, b: Label) => {
   try { return JSON.stringify(validateLabel(a)) === JSON.stringify(validateLabel(b)); } catch { return false; }
 };
 
+const HANDED = "\u0000paper";
 function load(): Label {
   try {
     const saved = localStorage.getItem(STORE);
@@ -246,7 +247,44 @@ export function Designer({ language }: { language: string }) {
     setNotice(`${t("keptAs")} ${name}`);
     return next;
   };
+  /** The label another tool asked for by its paper, waiting for a decision about unsaved work. */
+  const handed = useRef<Label | null>(null);
+  const openHanded = (next: Label, from: Library = library) => {
+    undo.current = [];
+    redo.current = [];
+    setHistory({ undo: 0, redo: 0 });
+    setLabel(next);
+    setSelected(null);
+    setRow(0);
+    setNotice("");
+    setAsk(null);
+    setCustomSize(!SIZES.some(([w, h]) => w === next.width && h === next.height));
+    if (from.current) storeLibrary({ ...from, current: null });
+    handed.current = null;
+  };
+  // A link such as ?paper=54x25.4&dpi=300&stock=Dymo%2030336 starts a label on that paper.
+  useEffect(() => {
+    let next: Label;
+    try {
+      const query = new URLSearchParams(location.search);
+      const size = /^(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)$/.exec(query.get("paper") || "");
+      if (!size) return;
+      next = labelOnPaper(Number(size[1]), Number(size[2]), Number(query.get("dpi")) || 300, query.get("stock") || "");
+      window.history.replaceState(null, "", location.pathname);
+    } catch {
+      return;
+    }
+    // Coming back through the same link does not throw away what was begun on it.
+    if (label.width === next.width && label.height === next.height && label.name.startsWith(next.name.trim())) return;
+    if ((kept && !modified) || same(label, newLabel())) return openHanded(next);
+    handed.current = next;
+    setAsk({ kind: "switch", to: HANDED });
+  }, []);
   const openKept = (id: string, from: Library = library) => {
+    if (id === HANDED) {
+      if (handed.current) openHanded(handed.current, from);
+      return;
+    }
     const item = from.items.find((entry) => entry.id === id);
     if (!item) return;
     // Another layout is another piece of work: its undo steps do not belong to this one.
@@ -583,7 +621,12 @@ export function Designer({ language }: { language: string }) {
             }}>
               <label className="ds-name-field">
                 {t("nameAsk")}
-                <input autoFocus value={naming} maxLength={120} data-testid="design-name" onFocus={(event) => event.target.select()}
+                <input autoFocus value={naming} maxLength={120} data-testid="design-name"
+                  onFocus={(event) => {
+                    // A name that ends with its paper is waiting for the rest: type after it.
+                    if (/ - $/.test(event.target.value)) event.target.setSelectionRange(event.target.value.length, event.target.value.length);
+                    else event.target.select();
+                  }}
                   onChange={(event) => setNaming(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") setAsk(null); }} />
               </label>
               <button type="submit" className="hm-primary" disabled={!naming.trim()} data-testid="design-name-save">{t("keep")}</button>

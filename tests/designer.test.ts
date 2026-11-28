@@ -405,3 +405,16 @@ test("the designer speaks every language the website does, with the same placeho
     assert.ok(sentence.includes("3") && sentence.includes("12") && !sentence.includes("{"), `${code}: ${sentence}`);
   }
 });
+
+test("a label handed over by its paper keeps the starter elements inside it and is named after the stock", async () => {
+  const { labelOnPaper, paperPrefix, validateLabel, DesignError } = await import("../src/designer/core");
+  const label = labelOnPaper(54, 25.4, 300, "Dymo 30336");
+  assert.equal(label.name, "Dymo 30336 · 54 × 25.4 mm - ");
+  assert.equal(paperPrefix(60, 40), "60 × 40 mm - ");
+  assert.equal(label.elements.length, 3);
+  for (const e of label.elements) assert.ok(e.x >= 0 && e.y >= 0 && e.x + e.w <= 54 + 1e-9 && e.y + e.h <= 25.4 + 1e-9);
+  assert.equal(labelOnPaper(50, 30, 1234).dpi, 300);
+  assert.equal(labelOnPaper(50, 30, 203).dpi, 203);
+  assert.doesNotThrow(() => validateLabel(labelOnPaper(215.9, 279.4, 300, "x".repeat(500))));
+  for (const [w, h] of [[9999, 10], [5, 30], [NaN, 30]]) assert.throws(() => labelOnPaper(w, h, 300), DesignError);
+});

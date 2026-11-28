@@ -79,6 +79,21 @@ export function Warehouse({
     : retail
       ? "BarcodeMate-retail"
       : "BarcodeMate-warehouse";
+  // Free layout starts on the paper chosen here, named after the stock.
+  const ownDesign = (p: WarehouseProject) => {
+    const key = Object.keys(presets).find(
+      (name) => JSON.stringify(presets[name]) === JSON.stringify(p.paper),
+    );
+    const stock =
+      shopifyRolls.find(([name]) => name === key)?.[1] ??
+      (key === "letter" ? "Avery 5160" : key === "a4" ? "A4" : "");
+    const query = new URLSearchParams({
+      paper: `${p.paper.width}x${p.paper.height}`,
+      dpi: String(p.printer === "zebra" ? p.dpi : 300),
+      ...(stock && { stock }),
+    });
+    return `/${language}/design/?${query}`;
+  };
   const [incomingRetail, setIncomingRetail] = useState<{ text: string } | null>(
     null,
   );
@@ -983,6 +998,14 @@ export function Warehouse({
               </p>
             )}
             <p className="hm-hint">{t("printNote")}</p>
+            {shopify && !desktop && (
+              <p className="hm-hint wh-own-design">
+                {t("ownDesign")}{" "}
+                <a data-testid="own-design" href={ownDesign(project)}>
+                  {t("ownDesignLink")} →
+                </a>
+              </p>
+            )}
             <div className="hm-actions wh-output">
               <button
                 disabled={disabled}

@@ -351,6 +351,35 @@ export function newLabel(): Label {
   return label;
 }
 
+/** What a layout made for a named stock is called until its owner adds their own words. */
+export const paperPrefix = (width: number, height: number, stock = "") =>
+  `${stock ? stock + " · " : ""}${width} × ${height} mm - `;
+/**
+ * The starting label on a given paper, as another tool hands it over: same three
+ * elements, scaled to the sheet, and named after the stock so that layouts for
+ * different rolls stay apart in the list.
+ */
+export function labelOnPaper(width: number, height: number, dpi: number, stock = ""): Label {
+  const [low, high] = LIMITS.side;
+  if (![width, height].every((n) => Number.isFinite(n) && n >= low && n <= high)) throw new DesignError("invalid");
+  const base = newLabel(), kx = width / base.width, ky = height / base.height, k = Math.min(kx, ky);
+  return validateLabel({
+    ...base,
+    name: paperPrefix(width, height, stock.replace(/[\u0000-\u001f]/g, "").slice(0, 60)),
+    width,
+    height,
+    dpi: DPIS.includes(dpi as Dpi) ? dpi : 300,
+    elements: base.elements.map((element) => ({
+      ...element,
+      x: round(element.x * kx),
+      y: round(element.y * ky),
+      w: round(element.w * kx),
+      h: round(element.h * ky),
+      ...(element.kind === "text" ? { size: Math.max(5, Math.round(element.size * k)) } : {}),
+    })),
+  });
+}
+
 /** `${column}` (or plain `{column}`) becomes that column's value in the row. A name that is not a column stays as typed. */
 const FIELD = /\$?\{([^{}]+)\}/g;
 export function fill(text: string, label: Label, row: number): string {

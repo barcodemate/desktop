@@ -3,6 +3,8 @@ import type { WarehouseKey } from "../warehouse/i18n";
 import type { HomeKey } from "../home/i18n";
 
 const en = {
+  ownDesign: "Want a different layout?",
+  ownDesignLink: "Design your own label on this paper",
   sku: "SKU",
   shopifyImportHelp:
     "In Shopify admin, open Products, choose Export and pick the plain CSV file. Drop that file here as it is: titles, sizes, colours, prices, SKUs and barcodes are read for you. Up to 1,000 variants.",
@@ -94,6 +96,8 @@ const en = {
 };
 export type RetailKey = keyof typeof en;
 const zh: Record<RetailKey, string> = {
+  ownDesign: "想要不一样的版式？",
+  ownDesignLink: "在这种纸上自己排一张标签",
   sku: "货号（SKU）",
   shopifyImportHelp:
     "在 Shopify 后台打开“商品”，点“导出”，选普通 CSV 文件。把导出的文件原样放进来：商品名、尺码颜色、价格、货号和条码会自动读出。最多 1,000 个规格。",
@@ -176,6 +180,8 @@ const zh: Record<RetailKey, string> = {
 };
 const hant: Record<RetailKey, string> = {
   ...zh,
+  ownDesign: "想要不一樣的版面？",
+  ownDesignLink: "在這種紙上自己排一張標籤",
   sku: "貨號（SKU）",
   shopifyImportHelp:
     "在 Shopify 後台開啟「商品」，點「匯出」，選一般 CSV 檔。把匯出的檔案原樣放進來：商品名稱、尺寸顏色、價格、貨號和條碼會自動讀出。最多 1,000 個款式。",
