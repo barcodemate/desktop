@@ -728,88 +728,95 @@ export function Warehouse({
           {notice}
         </p>
       )}
-      <fieldset disabled={busy} className="wh-printers">
-        <legend>01 · {t("printer")}</legend>
-        <div className="wh-printer-options">
-          {(["office", "thermal"] as const).map((kind) => {
-            const selected =
-              kind === "office"
-                ? project.printer === "office"
-                : project.printer !== "office";
-            return (
-              <div
-                key={kind}
-                className={`wh-printer-card wh-printer-${kind}`}
-                data-selected={selected}
-              >
-                <button
-                  type="button"
-                  aria-pressed={selected}
-                  data-printer={kind}
-                  onClick={() => selectPrinter(kind)}
+      <section className="wh-panel wh-printers">
+        <h2 id="wh-printer-heading">01 · {t("printer")}</h2>
+        <fieldset disabled={busy} aria-labelledby="wh-printer-heading">
+          <div className="wh-printer-options">
+            {(["office", "thermal"] as const).map((kind) => {
+              const selected =
+                kind === "office"
+                  ? project.printer === "office"
+                  : project.printer !== "office";
+              return (
+                <div
+                  key={kind}
+                  className={`wh-printer-card wh-printer-${kind}`}
+                  data-selected={selected}
                 >
-                  <PrinterIcon thermal={kind === "thermal"} />
-                  <span className="wh-printer-copy">
-                    <strong>{t(kind)}</strong>
-                    <span>
-                      {t(kind === "office" ? "officeHelp" : "thermalHelp")
-                        .split(" · ")
-                        .map((line, index) => (
-                          <span key={index}>{line}</span>
-                        ))}
+                  <button
+                    type="button"
+                    aria-pressed={selected}
+                    data-printer={kind}
+                    onClick={() => selectPrinter(kind)}
+                  >
+                    <PrinterIcon thermal={kind === "thermal"} />
+                    <span className="wh-printer-copy">
+                      <strong>{t(kind)}</strong>
+                      <span>
+                        {t(kind === "office" ? "officeHelp" : "thermalHelp")
+                          .split(" · ")
+                          .map((line, index) => (
+                            <span key={index}>{line}</span>
+                          ))}
+                      </span>
                     </span>
-                  </span>
-                </button>
-                {kind === "thermal" && (
-                  <label className="wh-protocol">
-                    {t("protocol")}
-                    <select
-                      data-testid="warehouse-protocol"
-                      disabled={busy}
-                      value={project.printer === "zebra" ? "zebra" : "thermal"}
-                      // Reaching for the brand list already says "thermal":
-                      // choose the card, so picking the brand shown first
-                      // (which fires no change event) still selects it.
-                      onPointerDown={() => selectPrinter("thermal")}
-                      onChange={(e) => {
-                        const printer = e.target.value as "thermal" | "zebra";
-                        if (selected) patch({ printer });
-                        else selectPrinter(printer);
-                      }}
-                    >
-                      <option value="thermal">{t("genericPdf")}</option>
-                      <option value="zebra">{t("zebra")}</option>
-                    </select>
-                  </label>
-                )}
-              </div>
-            );
-          })}
-        </div>
-        {linkedHost && (
-          <PrinterLinkDialog
-            language={language}
-            host={linkedHost}
-            onClose={closePrinterLink}
-          />
-        )}
-        {project.printer === "zebra" && (
-          <ZebraPrinter
-            key={printerEpoch}
-            language={language}
-            desktop={desktop}
-            project={project}
-            disabled={
-              storageBlocked || !view?.total || !!result.error || !!metricsError
-            }
-            run={run}
-            usePaper={(paper) =>
-              patch({ paper, start: 0, offsetX: 0, offsetY: 0 })
-            }
-            onSent={() => setNotice(t("sent"))}
-          />
-        )}
-      </fieldset>
+                  </button>
+                  {kind === "thermal" && (
+                    <label className="wh-protocol">
+                      {t("protocol")}
+                      <select
+                        data-testid="warehouse-protocol"
+                        disabled={busy}
+                        value={
+                          project.printer === "zebra" ? "zebra" : "thermal"
+                        }
+                        // Reaching for the brand list already says "thermal":
+                        // choose the card, so picking the brand shown first
+                        // (which fires no change event) still selects it.
+                        onPointerDown={() => selectPrinter("thermal")}
+                        onChange={(e) => {
+                          const printer = e.target.value as "thermal" | "zebra";
+                          if (selected) patch({ printer });
+                          else selectPrinter(printer);
+                        }}
+                      >
+                        <option value="thermal">{t("genericPdf")}</option>
+                        <option value="zebra">{t("zebra")}</option>
+                      </select>
+                    </label>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {linkedHost && (
+            <PrinterLinkDialog
+              language={language}
+              host={linkedHost}
+              onClose={closePrinterLink}
+            />
+          )}
+          {project.printer === "zebra" && (
+            <ZebraPrinter
+              key={printerEpoch}
+              language={language}
+              desktop={desktop}
+              project={project}
+              disabled={
+                storageBlocked ||
+                !view?.total ||
+                !!result.error ||
+                !!metricsError
+              }
+              run={run}
+              usePaper={(paper) =>
+                patch({ paper, start: 0, offsetX: 0, offsetY: 0 })
+              }
+              onSent={() => setNotice(t("sent"))}
+            />
+          )}
+        </fieldset>
+      </section>
       <div
         className="wh-grid"
         ref={grid}
@@ -1171,12 +1178,12 @@ export function Warehouse({
                     {shopify && key === "letter"
                       ? "Avery 5160 · Letter"
                       : key === "a4"
-                      ? "A4"
-                      : key === "letter"
-                        ? "Letter"
-                        : key === "roll-102x152"
-                          ? `102 × 152 mm · ${t("twoRows")}`
-                          : `${t("roll")} · ${key.slice(-1)} ${t("across")}`}{" "}
+                        ? "A4"
+                        : key === "letter"
+                          ? "Letter"
+                          : key === "roll-102x152"
+                            ? `102 × 152 mm · ${t("twoRows")}`
+                            : `${t("roll")} · ${key.slice(-1)} ${t("across")}`}{" "}
                     · {presets[key].width} × {presets[key].height} mm
                   </option>
                 ))}
@@ -1410,7 +1417,11 @@ export function Warehouse({
                 void run(() =>
                   shopify
                     ? save("Shopify-products-sample.csv", shopifySample, "csv")
-                    : save("BarcodeMate-retail-sample.csv", retailSample, "csv"),
+                    : save(
+                        "BarcodeMate-retail-sample.csv",
+                        retailSample,
+                        "csv",
+                      ),
                 )
               }
             />

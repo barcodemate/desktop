@@ -46,12 +46,7 @@
   min-width: 0;
 }
 .wh-root .wh-printers {
-  margin: 0 0 20px;
-}
-.wh-printers legend {
-  font-size: 14px;
-  font-weight: 700;
-  margin-bottom: 8px;
+  margin: 0 0 16px;
 }
 .wh-printer-options {
   display: grid;
