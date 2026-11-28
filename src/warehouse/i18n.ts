@@ -20,50 +20,32 @@ const en = {
     "Browsers on iPhone and iPad do not let a web page reach a printer on the local network. Safari, Chrome and the others all behave the same, and no setting changes it. Print from a computer or an Android phone instead.",
   httpPort: "HTTP port",
   httpOpenPrinter: "Open printer page",
-  pdfTitle:
-    "Print a PDF file",
-  pdfDrop:
-    "Drop a PDF here, or click to choose one",
-  pdfReading:
-    "Reading the PDF…",
-  pdfError:
-    "This file could not be read as a PDF.",
+  pdfTitle: "Print a PDF file",
+  pdfDrop: "Drop a PDF here, or click to choose one",
+  pdfReading: "Reading the PDF…",
+  pdfError: "This file could not be read as a PDF.",
   pdfTooLarge:
     "This PDF is too large. Use a file under 20 MB with at most 50 pages.",
-  pdfActualSize:
-    "printed at actual size",
-  pdfShrunk:
-    "shrunk to fit the selected label:",
+  pdfActualSize: "printed at actual size",
+  pdfShrunk: "shrunk to fit the selected label:",
   pdfMono:
     "This is the first page as the printer will receive it: black and white only, one label per page.",
-  pdfSend:
-    "Send PDF (ZPL)",
+  pdfSend: "Send PDF (ZPL)",
   pdfMismatch:
     "The label size set on this page does not match this PDF page, so it would print small or leave the label mostly blank.",
-  pdfUsePageSize:
-    "Set the label size to",
-  pdfRemove:
-    "Remove",
+  pdfUsePageSize: "Set the label size to",
+  pdfRemove: "Remove",
   pdfLocal:
     "The file is processed in this browser and sent only to your printer. It is not uploaded.",
-  linkTitle:
-    "Trying to connect to",
-  linkStepPermission:
-    "Can the browser reach your local network?",
-  linkStepReach:
-    "Does this address answer?",
-  linkStepIdentify:
-    "What kind of device is it?",
-  linkWaiting:
-    "Not checked yet.",
-  linkChecking:
-    "Checking…",
-  linkSkipped:
-    "Not checked, because an earlier step failed.",
-  linkPermGranted:
-    "Yes, local network access is allowed for this site.",
-  linkPermPrompt:
-    "Your browser is asking. Choose Allow in its prompt.",
+  linkTitle: "Trying to connect to",
+  linkStepPermission: "Can the browser reach your local network?",
+  linkStepReach: "Does this address answer?",
+  linkStepIdentify: "What kind of device is it?",
+  linkWaiting: "Not checked yet.",
+  linkChecking: "Checking…",
+  linkSkipped: "Not checked, because an earlier step failed.",
+  linkPermGranted: "Yes, local network access is allowed for this site.",
+  linkPermPrompt: "Your browser is asking. Choose Allow in its prompt.",
   linkPermPending:
     "Still waiting for your answer. Choose Allow in the browser prompt, then try again.",
   linkPermUndecided:
@@ -72,22 +54,17 @@ const en = {
     "No, it is blocked for this site. Open the site settings from the address bar, allow local network access, then try again.",
   linkPermUnknown:
     "This browser cannot report the permission, so the next step simply tries. Chrome and Edge work best.",
-  linkReachOk:
-    "Yes, a device answered over HTTP.",
+  linkReachOk: "Yes, a device answered over HTTP.",
   linkReachFail:
     "No answer within 8 seconds. Check that the printer is on, that it is on the same network as this computer, and that the address is right.",
   linkIdentifyZebra:
     "A Zebra printer. This page cannot read its model or resolution, so check the dpi setting yourself.",
   linkIdentifyUnknown:
     "Something answered, but it does not look like a Zebra printer. Open the device page to see what it is.",
-  linkUse:
-    "Use this printer",
-  linkUseAnyway:
-    "Use it as a Zebra printer anyway",
-  linkRetry:
-    "Try again",
-  linkCancel:
-    "Cancel",
+  linkUse: "Use this printer",
+  linkUseAnyway: "Use it as a Zebra printer anyway",
+  linkRetry: "Try again",
+  linkCancel: "Cancel",
   linkNothingPrinted:
     "These checks only read from the device. Nothing is printed.",
   httpCheckHelp:
@@ -148,8 +125,8 @@ const en = {
   binTerm: "Bin",
   rackDiagram: "Each rack has levels, with bins on each level.",
   office: "Office printer",
-  officeHelp: "Inkjet, laser and more · System print dialog",
-  thermalHelp: "Label rolls · PDF or a printer protocol",
+  officeHelp: "Inkjet or laser · Sheets of labels",
+  thermalHelp: "Dymo, Brother, Rollo and others · System print dialog",
   protocol: "Brand / protocol",
   genericPdf: "Generic · PDF / system printing",
   paperType: "Paper type",
@@ -158,7 +135,26 @@ const en = {
   bottom: "Bottom margin",
   marginHelp:
     "Right and bottom margins show the remaining space after labels and gaps. Editing them adjusts the opposite margin, keeping paper and label sizes unchanged.",
-  thermal: "Thermal printer",
+  thermal: "Label printer",
+  zebraDirect: "Zebra network printing",
+  zebraHelp: "No driver · Labels sent straight to the printer",
+  printerModel: "Model",
+  anyModel: "Other / not sure",
+  perSheet: "{n} per sheet",
+  group_a4: "A4",
+  group_letter: "Letter",
+  group_dymo: "Dymo LabelWriter rolls",
+  group_brother: "Brother DK rolls",
+  group_inch: "Zebra, Rollo and other thermal rolls",
+  group_multi: "Rolls with several labels across",
+  costTitle: "This paper is costly.",
+  costGenuine:
+    "Genuine {name} costs about {low} to {high}¢ a label at US retailers (November 2026). A label of similar size on Avery sheets or generic thermal rolls costs about 1¢.",
+  costLocked:
+    "This printer accepts only genuine Dymo rolls, so a cheaper roll will not work in it.",
+  costOpen:
+    "This printer also takes compatible rolls. Try a few before buying a box.",
+  costLink: "How we worked this out",
   zebra: "Zebra · ZPL",
   shelf: "Shelf locations",
   sku: "SKU labels",
@@ -274,76 +270,47 @@ const zh: Record<keyof typeof en, string> = {
     "iPhone 和 iPad 上的浏览器不允许网页直连局域网里的打印机，Safari、Chrome 等都一样，没有设置可以改变。请改用电脑或安卓手机打印。",
   httpPort: "HTTP 端口",
   httpOpenPrinter: "打开打印机页面",
-  pdfTitle:
-    "打印 PDF 文件",
-  pdfDrop:
-    "把 PDF 拖到这里，或点击选择文件",
-  pdfReading:
-    "正在读取 PDF…",
-  pdfError:
-    "无法把这个文件读取为 PDF。",
-  pdfTooLarge:
-    "这个 PDF 太大。请使用小于 20 MB、不超过 50 页的文件。",
-  pdfActualSize:
-    "按实际尺寸打印",
-  pdfShrunk:
-    "已缩小以适合所选标签：",
-  pdfMono:
-    "这是打印机将收到的第一页效果：只有黑白两色，每页打印一张标签。",
-  pdfSend:
-    "发送 PDF（ZPL）",
+  pdfTitle: "打印 PDF 文件",
+  pdfDrop: "把 PDF 拖到这里，或点击选择文件",
+  pdfReading: "正在读取 PDF…",
+  pdfError: "无法把这个文件读取为 PDF。",
+  pdfTooLarge: "这个 PDF 太大。请使用小于 20 MB、不超过 50 页的文件。",
+  pdfActualSize: "按实际尺寸打印",
+  pdfShrunk: "已缩小以适合所选标签：",
+  pdfMono: "这是打印机将收到的第一页效果：只有黑白两色，每页打印一张标签。",
+  pdfSend: "发送 PDF（ZPL）",
   pdfMismatch:
     "当前设置的标签尺寸与这份 PDF 的页面尺寸不一致，打印出来会偏小或大片留白。",
-  pdfUsePageSize:
-    "把标签尺寸改为",
-  pdfRemove:
-    "移除",
-  pdfLocal:
-    "文件只在本浏览器内处理，并直接发给你的打印机，不会上传。",
-  linkTitle:
-    "尝试连接",
-  linkStepPermission:
-    "浏览器能否访问本地网络？",
-  linkStepReach:
-    "这个地址有响应吗？",
-  linkStepIdentify:
-    "这是什么设备？",
-  linkWaiting:
-    "尚未检查。",
-  linkChecking:
-    "检查中…",
-  linkSkipped:
-    "前面的步骤没有通过，未检查。",
-  linkPermGranted:
-    "可以，本站已获准访问本地网络。",
-  linkPermPrompt:
-    "浏览器正在询问，请在它弹出的提示里选择“允许”。",
-  linkPermPending:
-    "还在等你回答。请在浏览器提示里选择“允许”，然后重试。",
-  linkPermUndecided:
-    "尚未决定。本页面第一次访问本地地址时，浏览器会询问。",
+  pdfUsePageSize: "把标签尺寸改为",
+  pdfRemove: "移除",
+  pdfLocal: "文件只在本浏览器内处理，并直接发给你的打印机，不会上传。",
+  linkTitle: "尝试连接",
+  linkStepPermission: "浏览器能否访问本地网络？",
+  linkStepReach: "这个地址有响应吗？",
+  linkStepIdentify: "这是什么设备？",
+  linkWaiting: "尚未检查。",
+  linkChecking: "检查中…",
+  linkSkipped: "前面的步骤没有通过，未检查。",
+  linkPermGranted: "可以，本站已获准访问本地网络。",
+  linkPermPrompt: "浏览器正在询问，请在它弹出的提示里选择“允许”。",
+  linkPermPending: "还在等你回答。请在浏览器提示里选择“允许”，然后重试。",
+  linkPermUndecided: "尚未决定。本页面第一次访问本地地址时，浏览器会询问。",
   linkPermDenied:
     "不能，本站被禁止访问本地网络。请点地址栏左侧的站点设置，把“本地网络访问”改为允许，然后重试。",
   linkPermUnknown:
     "此浏览器无法查询这项权限，下一步会直接尝试。建议使用 Chrome 或 Edge。",
-  linkReachOk:
-    "有，设备通过 HTTP 作出了应答。",
+  linkReachOk: "有，设备通过 HTTP 作出了应答。",
   linkReachFail:
     "8 秒内没有应答。请确认打印机已开机、与这台电脑在同一网络，并且地址正确。",
   linkIdentifyZebra:
     "是 Zebra 打印机。本页面读不到它的型号和分辨率，请自行核对 dpi 设置。",
   linkIdentifyUnknown:
     "有设备应答，但看起来不是 Zebra 打印机。请打开设备页面确认它是什么。",
-  linkUse:
-    "使用这台打印机",
-  linkUseAnyway:
-    "仍按 Zebra 打印机使用",
-  linkRetry:
-    "重试",
-  linkCancel:
-    "取消",
-  linkNothingPrinted:
-    "以上检查只读取设备信息，不会打印任何内容。",
+  linkUse: "使用这台打印机",
+  linkUseAnyway: "仍按 Zebra 打印机使用",
+  linkRetry: "重试",
+  linkCancel: "取消",
+  linkNothingPrinted: "以上检查只读取设备信息，不会打印任何内容。",
   httpCheckHelp:
     "此检查为只读，不会打印。如浏览器询问，请允许访问本地网络。收到 HTTP 响应不代表支持 ZPL；请打开打印机页面核对，并先打印一页。",
   httpDestination: "ZPL 发送地址",
@@ -394,8 +361,8 @@ const zh: Record<keyof typeof en, string> = {
   binTerm: "格位",
   rackDiagram: "一座货架分为多层，每层包含多个格位。",
   office: "办公打印机",
-  officeHelp: "喷墨、激光等 · 使用系统打印",
-  thermalHelp: "卷式标签 · PDF 或打印机协议",
+  officeHelp: "喷墨、激光 · 整张不干胶纸",
+  thermalHelp: "Dymo、Brother、Rollo 等 · 通过系统打印",
   protocol: "品牌 / 协议",
   genericPdf: "通用 · PDF / 系统打印",
   paperType: "纸张类型",
@@ -404,7 +371,24 @@ const zh: Record<keyof typeof en, string> = {
   bottom: "下边距",
   marginHelp:
     "右、下边距为标签与间距之外的剩余空间。修改时联动另一侧边距，保持纸张和标签尺寸不变。",
-  thermal: "热敏标签打印机",
+  thermal: "标签打印机",
+  zebraDirect: "Zebra 网络直连",
+  zebraHelp: "不装驱动 · 标签直接发到打印机",
+  printerModel: "型号",
+  anyModel: "其他 / 不确定",
+  perSheet: "每张 {n} 个",
+  group_a4: "A4",
+  group_letter: "Letter",
+  group_dymo: "Dymo LabelWriter 卷纸",
+  group_brother: "Brother DK 卷纸",
+  group_inch: "Zebra、Rollo 等热敏卷纸",
+  group_multi: "多列卷纸",
+  costTitle: "这种纸不便宜。",
+  costGenuine:
+    "原装 {name} 在美国零售约每张 {low} 到 {high} 美分（2026 年 11 月）。大小相近的标签，用 Avery 整张纸或通用热敏卷纸约 1 美分。",
+  costLocked: "这台打印机只认原装 Dymo 纸卷，换便宜的纸卷用不了。",
+  costOpen: "这台打印机也能用兼容纸卷，整箱买之前先试几卷。",
+  costLink: "这些数字怎么算的",
   zebra: "Zebra · ZPL",
   shelf: "货架 / 库位标签",
   sku: "SKU 标签",
@@ -513,76 +497,47 @@ const hant: Record<keyof typeof en, string> = {
     "iPhone 和 iPad 上的瀏覽器不允許網頁直接連接區域網路裡的印表機，Safari、Chrome 等都一樣，沒有設定可以改變。請改用電腦或 Android 手機列印。",
   httpPort: "HTTP 連接埠",
   httpOpenPrinter: "開啟印表機頁面",
-  pdfTitle:
-    "列印 PDF 檔案",
-  pdfDrop:
-    "將 PDF 拖到這裡，或點擊選擇檔案",
-  pdfReading:
-    "正在讀取 PDF…",
-  pdfError:
-    "無法將這個檔案讀取為 PDF。",
-  pdfTooLarge:
-    "這個 PDF 太大。請使用小於 20 MB、不超過 50 頁的檔案。",
-  pdfActualSize:
-    "依實際尺寸列印",
-  pdfShrunk:
-    "已縮小以符合所選標籤：",
-  pdfMono:
-    "這是印表機將收到的第一頁效果：只有黑白兩色，每頁列印一張標籤。",
-  pdfSend:
-    "傳送 PDF（ZPL）",
+  pdfTitle: "列印 PDF 檔案",
+  pdfDrop: "將 PDF 拖到這裡，或點擊選擇檔案",
+  pdfReading: "正在讀取 PDF…",
+  pdfError: "無法將這個檔案讀取為 PDF。",
+  pdfTooLarge: "這個 PDF 太大。請使用小於 20 MB、不超過 50 頁的檔案。",
+  pdfActualSize: "依實際尺寸列印",
+  pdfShrunk: "已縮小以符合所選標籤：",
+  pdfMono: "這是印表機將收到的第一頁效果：只有黑白兩色，每頁列印一張標籤。",
+  pdfSend: "傳送 PDF（ZPL）",
   pdfMismatch:
     "目前設定的標籤尺寸與這份 PDF 的頁面尺寸不一致，列印出來會偏小或大片留白。",
-  pdfUsePageSize:
-    "把標籤尺寸改為",
-  pdfRemove:
-    "移除",
-  pdfLocal:
-    "檔案只在本瀏覽器內處理，並直接傳給你的印表機，不會上傳。",
-  linkTitle:
-    "嘗試連線",
-  linkStepPermission:
-    "瀏覽器能否存取本機網路？",
-  linkStepReach:
-    "這個位址有回應嗎？",
-  linkStepIdentify:
-    "這是什麼裝置？",
-  linkWaiting:
-    "尚未檢查。",
-  linkChecking:
-    "檢查中…",
-  linkSkipped:
-    "前面的步驟沒有通過，未檢查。",
-  linkPermGranted:
-    "可以，本站已獲准存取本機網路。",
-  linkPermPrompt:
-    "瀏覽器正在詢問，請在它跳出的提示中選擇「允許」。",
-  linkPermPending:
-    "還在等你回答。請在瀏覽器提示中選擇「允許」，然後重試。",
-  linkPermUndecided:
-    "尚未決定。本頁面第一次存取本機位址時，瀏覽器會詢問。",
+  pdfUsePageSize: "把標籤尺寸改為",
+  pdfRemove: "移除",
+  pdfLocal: "檔案只在本瀏覽器內處理，並直接傳給你的印表機，不會上傳。",
+  linkTitle: "嘗試連線",
+  linkStepPermission: "瀏覽器能否存取本機網路？",
+  linkStepReach: "這個位址有回應嗎？",
+  linkStepIdentify: "這是什麼裝置？",
+  linkWaiting: "尚未檢查。",
+  linkChecking: "檢查中…",
+  linkSkipped: "前面的步驟沒有通過，未檢查。",
+  linkPermGranted: "可以，本站已獲准存取本機網路。",
+  linkPermPrompt: "瀏覽器正在詢問，請在它跳出的提示中選擇「允許」。",
+  linkPermPending: "還在等你回答。請在瀏覽器提示中選擇「允許」，然後重試。",
+  linkPermUndecided: "尚未決定。本頁面第一次存取本機位址時，瀏覽器會詢問。",
   linkPermDenied:
     "不能，本站被禁止存取本機網路。請點網址列左側的網站設定，將「本機網路存取」改為允許，然後重試。",
   linkPermUnknown:
     "此瀏覽器無法查詢這項權限，下一步會直接嘗試。建議使用 Chrome 或 Edge。",
-  linkReachOk:
-    "有，裝置透過 HTTP 作出了回應。",
+  linkReachOk: "有，裝置透過 HTTP 作出了回應。",
   linkReachFail:
     "8 秒內沒有回應。請確認印表機已開機、與這台電腦在同一網路，而且位址正確。",
   linkIdentifyZebra:
     "是 Zebra 印表機。本頁面讀不到它的型號和解析度，請自行核對 dpi 設定。",
   linkIdentifyUnknown:
     "有裝置回應，但看起來不是 Zebra 印表機。請開啟裝置頁面確認它是什麼。",
-  linkUse:
-    "使用這台印表機",
-  linkUseAnyway:
-    "仍當作 Zebra 印表機使用",
-  linkRetry:
-    "重試",
-  linkCancel:
-    "取消",
-  linkNothingPrinted:
-    "以上檢查只讀取裝置資訊，不會列印任何內容。",
+  linkUse: "使用這台印表機",
+  linkUseAnyway: "仍當作 Zebra 印表機使用",
+  linkRetry: "重試",
+  linkCancel: "取消",
+  linkNothingPrinted: "以上檢查只讀取裝置資訊，不會列印任何內容。",
   httpCheckHelp:
     "此檢查為唯讀，不會列印。如瀏覽器詢問，請允許存取本機網路。收到 HTTP 回應不代表支援 ZPL；請開啟印表機頁面核對，並先列印一頁。",
   httpDestination: "ZPL 傳送位址",
@@ -633,8 +588,8 @@ const hant: Record<keyof typeof en, string> = {
   binTerm: "格位",
   rackDiagram: "一座貨架分為多層，每層包含多個格位。",
   office: "辦公印表機",
-  officeHelp: "噴墨、雷射等 · 使用系統列印",
-  thermalHelp: "捲式標籤 · PDF 或印表機協定",
+  officeHelp: "噴墨、雷射 · 整張自黏標籤紙",
+  thermalHelp: "Dymo、Brother、Rollo 等 · 透過系統列印",
   protocol: "品牌 / 協定",
   genericPdf: "通用 · PDF / 系統列印",
   paperType: "紙張類型",
@@ -643,7 +598,24 @@ const hant: Record<keyof typeof en, string> = {
   bottom: "下邊距",
   marginHelp:
     "右、下邊距為標籤與間距之外的剩餘空間。修改時連動另一側邊距，保持紙張和標籤尺寸不變。",
-  thermal: "熱感標籤印表機",
+  thermal: "標籤印表機",
+  zebraDirect: "Zebra 網路直連",
+  zebraHelp: "免裝驅動 · 標籤直接送到印表機",
+  printerModel: "型號",
+  anyModel: "其他 / 不確定",
+  perSheet: "每張 {n} 個",
+  group_a4: "A4",
+  group_letter: "Letter",
+  group_dymo: "Dymo LabelWriter 捲紙",
+  group_brother: "Brother DK 捲紙",
+  group_inch: "Zebra、Rollo 等熱感捲紙",
+  group_multi: "多欄捲紙",
+  costTitle: "這種紙不便宜。",
+  costGenuine:
+    "原廠 {name} 在美國零售約每張 {low} 到 {high} 美分（2026 年 11 月）。大小相近的標籤，用 Avery 整張紙或通用熱感捲紙約 1 美分。",
+  costLocked: "這台印表機只認原廠 Dymo 紙捲，換便宜的紙捲用不了。",
+  costOpen: "這台印表機也能用相容紙捲，整箱買之前先試幾捲。",
+  costLink: "這些數字怎麼算的",
   shelf: "貨架 / 儲位標籤",
   sku: "SKU 標籤",
   zone: "區域",

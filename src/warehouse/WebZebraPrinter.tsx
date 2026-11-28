@@ -260,78 +260,78 @@ export function WebZebraPrinter({
         <p className="hm-hint">{t("httpCheckHelp")}</p>
       )}
       <div className="wh-http-body">
-      <div>
-      {url && (
-        <dl className="wh-device">
-          <div>
-            <dt>{t("httpDestination")}</dt>
-            <dd>{url}/pstprnt</dd>
-          </div>
-          <div>
-            <dt>{t("dpi")}</dt>
-            <dd>{project.dpi} dpi</dd>
-          </div>
-          {bounds && (
-            <div>
-              <dt>{t("checkRequired")}</dt>
-              <dd>
-                {bounds.width} × {bounds.height} dots
-              </dd>
-            </div>
+        <div>
+          {url && (
+            <dl className="wh-device">
+              <div>
+                <dt>{t("httpDestination")}</dt>
+                <dd>{url}/pstprnt</dd>
+              </div>
+              <div>
+                <dt>{t("dpi")}</dt>
+                <dd>{project.dpi} dpi</dd>
+              </div>
+              {bounds && (
+                <div>
+                  <dt>{t("checkRequired")}</dt>
+                  <dd>
+                    {bounds.width} × {bounds.height} dots
+                  </dd>
+                </div>
+              )}
+              <div>
+                <dt>{t("httpDeviceDetails")}</dt>
+                <dd>{t("httpUnreadable")}</dd>
+              </div>
+            </dl>
           )}
-          <div>
-            <dt>{t("httpDeviceDetails")}</dt>
-            <dd>{t("httpUnreadable")}</dd>
+          {(disabled || project.paper.medium !== "roll") && (
+            <p className="wh-error">{t("checkLayoutInvalid")}</p>
+          )}
+          <p className="hm-hint">{t("httpGeometryNote")}</p>
+          <label className="hm-check">
+            <input
+              type="checkbox"
+              checked={confirmed}
+              onChange={(e) => setConfirmed(e.target.checked)}
+            />
+            {t("httpConfirm")}
+          </label>
+          {blockedReason && (
+            <p id={reasonId} className="hm-hint" role="status">
+              {t(blockedReason)}
+            </p>
+          )}
+          <div className="hm-actions">
+            <button
+              className="hm-primary"
+              disabled={!ready || !confirmed}
+              aria-describedby={blockedReason ? reasonId : undefined}
+              title={blockedReason ? t(blockedReason) : undefined}
+              onClick={() => send(true)}
+            >
+              {t("httpSendOne")}
+            </button>
+            <button
+              disabled={!ready || !confirmed}
+              aria-describedby={blockedReason ? reasonId : undefined}
+              title={blockedReason ? t(blockedReason) : undefined}
+              onClick={() => send(false)}
+            >
+              {t("httpSendAll")}
+            </button>
           </div>
-        </dl>
-      )}
-      {(disabled || project.paper.medium !== "roll") && (
-        <p className="wh-error">{t("checkLayoutInvalid")}</p>
-      )}
-      <p className="hm-hint">{t("httpGeometryNote")}</p>
-      <label className="hm-check">
-        <input
-          type="checkbox"
-          checked={confirmed}
-          onChange={(e) => setConfirmed(e.target.checked)}
+        </div>
+        <PdfDrop
+          language={language}
+          paper={project.paper}
+          dpi={project.dpi}
+          blockedReason={pdfBlocked}
+          confirmed={confirmed}
+          setConfirmed={setConfirmed}
+          usePaper={usePaper}
+          send={sendPdf}
         />
-        {t("httpConfirm")}
-      </label>
-      {blockedReason && (
-        <p id={reasonId} className="hm-hint" role="status">
-          {t(blockedReason)}
-        </p>
-      )}
-      <div className="hm-actions">
-        <button
-          className="hm-primary"
-          disabled={!ready || !confirmed}
-          aria-describedby={blockedReason ? reasonId : undefined}
-          title={blockedReason ? t(blockedReason) : undefined}
-          onClick={() => send(true)}
-        >
-          {t("httpSendOne")}
-        </button>
-        <button
-          disabled={!ready || !confirmed}
-          aria-describedby={blockedReason ? reasonId : undefined}
-          title={blockedReason ? t(blockedReason) : undefined}
-          onClick={() => send(false)}
-        >
-          {t("httpSendAll")}
-        </button>
-      </div>
-      </div>
-      <PdfDrop
-        language={language}
-        paper={project.paper}
-        dpi={project.dpi}
-        blockedReason={pdfBlocked}
-        confirmed={confirmed}
-        setConfirmed={setConfirmed}
-        usePaper={usePaper}
-        send={sendPdf}
-      />
       </div>
       {notice && (
         <p className="wh-notice" role="status">

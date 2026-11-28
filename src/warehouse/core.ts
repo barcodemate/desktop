@@ -14,6 +14,7 @@ import {
   type RetailOptions,
 } from "../retail/model";
 import { retailLabel } from "../retail/label";
+import { printerModels, stocks } from "./stock";
 export const STORE = "barcodemate.warehouse.v1";
 export type Item = {
   id: string;
@@ -40,6 +41,10 @@ export type WarehouseProject = {
   schema: "barcodemate-warehouse-1" | "barcodemate-retail-1";
   retail?: RetailOptions;
   printer: "office" | "thermal" | "zebra";
+  // Which label printer and which named stock were picked. Both only steer
+  // the lists and hints; the paper dimensions remain the truth.
+  model?: string;
+  stock?: string;
   mode: "shelf" | "sku";
   lists: { shelf: Item[]; sku: Item[] };
   paper: Paper;
@@ -86,118 +91,9 @@ export function shelfItems(
         });
   return items;
 }
-export const presets: Record<string, Paper> = {
-  "roll-102x152": {
-    medium: "roll",
-    pageWidth: 102,
-    pageHeight: 152,
-    width: 100,
-    height: 75,
-    columns: 1,
-    rows: 2,
-    left: 1,
-    top: 1,
-    gapX: 0,
-    gapY: 0,
-  },
-  "roll-1": {
-    medium: "roll",
-    pageWidth: 104,
-    pageHeight: 50,
-    width: 100,
-    height: 50,
-    columns: 1,
-    rows: 1,
-    left: 2,
-    top: 0,
-    gapX: 0,
-    gapY: 3,
-  },
-  "roll-2": {
-    medium: "roll",
-    pageWidth: 106,
-    pageHeight: 30,
-    width: 50,
-    height: 30,
-    columns: 2,
-    rows: 1,
-    left: 2,
-    top: 0,
-    gapX: 2,
-    gapY: 3,
-  },
-  "roll-3": {
-    medium: "roll",
-    pageWidth: 98,
-    pageHeight: 20,
-    width: 30,
-    height: 20,
-    columns: 3,
-    rows: 1,
-    left: 2,
-    top: 0,
-    gapX: 2,
-    gapY: 3,
-  },
-  a4: {
-    medium: "sheet",
-    pageWidth: 210,
-    pageHeight: 297,
-    width: 63.5,
-    height: 38.1,
-    columns: 3,
-    rows: 7,
-    left: 7.25,
-    top: 15.15,
-    gapX: 2.5,
-    gapY: 0,
-  },
-  letter: {
-    medium: "sheet",
-    pageWidth: 215.9,
-    pageHeight: 279.4,
-    width: 66.675,
-    height: 25.4,
-    columns: 3,
-    rows: 10,
-    left: 4.7625,
-    top: 12.7,
-    gapX: 3.175,
-    gapY: 0,
-  },
-};
-// Single labels on a roll, named after the stock Shopify sellers already own.
-// 1 × 1 in (Dymo 30332) and 2.25 × 0.75 in are absent on purpose: the retail
-// layouts cannot fit a name, a price and a barcode on them yet.
-const single = (width: number, height: number): Paper => ({
-  medium: "roll",
-  pageWidth: width,
-  pageHeight: height,
-  width,
-  height,
-  columns: 1,
-  rows: 1,
-  left: 0,
-  top: 0,
-  gapX: 0,
-  gapY: 3,
-});
-export const shopifyRolls: [string, string][] = [
-  ["label-54x25", "Dymo 30336"],
-  ["label-89x28", "Dymo 30252"],
-  ["label-57x32", "Dymo 30334 · Zebra 2.25 × 1.25 in"],
-  ["label-51x25", "Zebra 2 × 1 in"],
-  ["label-76x25", "Zebra 3 × 1 in"],
-  ["label-76x51", "Zebra 3 × 2 in"],
-];
-Object.assign(presets, {
-  "label-54x25": single(54, 25.4),
-  "label-89x28": single(88.9, 28.6),
-  "label-57x32": single(57.15, 31.75),
-  "label-51x25": single(50.8, 25.4),
-  "label-76x25": single(76.2, 25.4),
-  "label-76x51": single(76.2, 50.8),
-});
+export const presets: Record<string, Paper> = Object.fromEntries(
+  stocks.map((s) => [s.key, s.paper]),
+);
 export function normalizePaper(p: Paper): Paper {
   return { ...p };
 }
@@ -321,6 +217,7 @@ export function newShopify(locale = "en"): WarehouseProject {
     ...newRetail(locale),
     printer: "thermal",
     paper: { ...presets["label-54x25"] },
+    stock: "label-54x25",
     retail: { template: "product", currency: "USD", locale },
     lists: {
       shelf: [],
@@ -400,6 +297,10 @@ export function validateProject(p: WarehouseProject): WarehouseProject {
     schema: p.schema,
     ...(retail ? { retail: validateRetailOptions(p.retail!) } : {}),
     printer: p.printer,
+    ...(printerModels.some((m) => m.id === p.model) ? { model: p.model } : {}),
+    ...(typeof p.stock === "string" && presets[p.stock]
+      ? { stock: p.stock }
+      : {}),
     mode: p.mode,
     lists: { shelf: clean(p.lists.shelf), sku: clean(p.lists.sku) },
     paper,

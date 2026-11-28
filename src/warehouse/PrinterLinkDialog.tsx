@@ -103,7 +103,8 @@ export function PrinterLinkDialog({
       }
       if (!reachable) {
         const blocked =
-          permission.state === "fail" || permission.detail === "linkPermPending";
+          permission.state === "fail" ||
+          permission.detail === "linkPermPending";
         setSteps([
           permission,
           blocked ? skipped : { state: "fail", detail: "linkReachFail" },
@@ -113,7 +114,10 @@ export function PrinterLinkDialog({
         return;
       }
       // A completed request proves access even where the browser cannot say so.
-      if (permission.state === "warn" && permission.detail !== "linkPermUnknown")
+      if (
+        permission.state === "warn" &&
+        permission.detail !== "linkPermUnknown"
+      )
         permission = { state: "ok", detail: "linkPermGranted" };
       const reached: Step = { state: "ok", detail: "linkReachOk" };
       setSteps([permission, reached, checking]);

@@ -90,7 +90,8 @@ export async function sendHttpPrinter(
   }
 }
 
-export type LocalNetworkPermission = "granted" | "prompt" | "denied" | "unknown";
+export type LocalNetworkPermission =
+  "granted" | "prompt" | "denied" | "unknown";
 
 // Chromium reports whether this site may reach private addresses. Other
 // browsers have no such permission to query, so the answer is "unknown".

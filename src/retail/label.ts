@@ -1,7 +1,7 @@
 import { xml } from "../core/model";
 import { checkDigit } from "../core/barcode";
 import type { Item, WarehouseProject } from "../warehouse/core";
-import { bad, dotsPerMm } from "../warehouse/errors";
+import { bad, dotsPerMm, WarehouseError } from "../warehouse/errors";
 import { fitCode } from "../warehouse/symbols";
 import { discountPercent, priceText } from "./model";
 import { retailText } from "./i18n";
@@ -71,7 +71,21 @@ function wrap(
   if (lines.length > max) bad("barcodeError", value);
   return lines;
 }
+// Small stock gets the same layout in smaller type: the usual sizes are tried
+// first, and only a label that cannot hold them steps down.
 export function retailLabel(item: Item, p: WarehouseProject) {
+  let failure: unknown;
+  for (const tight of [1, 0.8, 0.64]) {
+    try {
+      return layout(item, p, tight);
+    } catch (e) {
+      if (!(e instanceof WarehouseError) || e.key !== "barcodeError") throw e;
+      failure ??= e;
+    }
+  }
+  throw failure;
+}
+function layout(item: Item, p: WarehouseProject, tight: number) {
   const options = p.retail!,
     data = item.retail!;
   const name = item.name.trim() || item.code;
@@ -94,12 +108,15 @@ export function retailLabel(item: Item, p: WarehouseProject) {
   const align = (mm: number) => Math.round(mm * density) / density;
   const width = p.printer === "zebra" ? align(p.paper.width) : p.paper.width;
   const height = p.printer === "zebra" ? align(p.paper.height) : p.paper.height;
-  const pad = 1.2,
+  const pad = 1.2 * tight,
     w = width - pad * 2,
     h = height - pad * 2;
-  const scale = Math.max(0.65, Math.min(2.5, width / 63.5, height / 38.1));
-  const small = Math.max(2, 2.6 * scale),
-    titleSize = Math.max(2.6, 3.8 * scale);
+  const scale = Math.max(
+    0.65 * tight,
+    Math.min(2.5, width / 63.5, height / 38.1),
+  );
+  const small = Math.max(2 * tight, 2.6 * scale),
+    titleSize = Math.max(2.6 * tight, 3.8 * scale);
   let y = pad,
     content = "";
   const text = (
@@ -118,7 +135,7 @@ export function retailLabel(item: Item, p: WarehouseProject) {
   };
   if (options.template === "sale") {
     const badge = retailText(options.locale, "saleBadge");
-    const size = Math.max(2.2, 2.8 * scale);
+    const size = Math.max(2.2 * tight, 2.8 * scale);
     content += `<rect x="${pad}" y="${y}" width="${w}" height="${size * 1.45}" fill="#000"/>`;
     text(badge, size, "sale-badge", 700, 1, 'fill="#fff"');
     y += size * 0.3;
@@ -144,11 +161,11 @@ export function retailLabel(item: Item, p: WarehouseProject) {
   if (price) {
     const preferred = (options.template === "product" ? 5.5 : 8.3) * scale;
     const size = Math.min(preferred, (w - 0.6) / Math.max(1, units(price)));
-    if (size < 3) bad("barcodeError", name);
+    if (size < 3 * tight) bad("barcodeError", name);
     text(price, size, "price", 700);
   }
   if (options.template === "sale" && data.offer.trim())
-    text(data.offer, Math.max(2.2, 3 * scale), "offer", 700, 2);
+    text(data.offer, Math.max(2.2 * tight, 3 * scale), "offer", 700, 2);
   if (data.note.trim()) text(data.note, small, "note", 400, 2);
   let codeSvg = "",
     format = "",
@@ -161,7 +178,7 @@ export function retailLabel(item: Item, p: WarehouseProject) {
   if (p.format !== "none") {
     if (!item.code.trim()) bad("codeError", name);
     const selected = retailFormat(item.code, p.format);
-    if (available < 4) bad("barcodeError", name);
+    if (available < 4 * tight) bad("barcodeError", name);
     const s = fitCode(item.code, p, w, available, [selected]);
     ({ format, widthMm, heightMm, moduleDots } = s);
     codeSvg = s.svg;
@@ -170,7 +187,7 @@ export function retailLabel(item: Item, p: WarehouseProject) {
     y = height - pad - small * 1.28;
     // Captions are never truncated; overflow blocks output just like other text.
     const caption = Math.min(small, (w - 0.6) / Math.max(1, units(item.code)));
-    if (caption < 1.8) bad("barcodeError", item.code);
+    if (caption < 1.8 * tight) bad("barcodeError", item.code);
     text(item.code, caption, "code");
   }
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}mm" height="${height}mm" viewBox="0 0 ${width} ${height}" style="overflow:visible" font-family="Arial, sans-serif" fill="#000">${content}</svg>`;

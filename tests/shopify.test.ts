@@ -5,10 +5,10 @@ import {
   parseImport,
   presets,
   renderWarehouse,
-  shopifyRolls,
   validateProject,
   WarehouseError,
 } from "../src/warehouse/core";
+import { stocks } from "../src/warehouse/stock";
 import {
   applyQuantities,
   importShopifyProducts,
@@ -111,22 +111,47 @@ test("order quantities select matching products by SKU or barcode and zero the r
   assert.throws(() => applyQuantities(items, parseImport("TEE-BLK-S\t900\nTEE-BLK-M\t900")), (e: unknown) => e instanceof WarehouseError && e.key === "limit");
 });
 
-test("the Shopify starting list and every named label size print a label", () => {
+// Stock too narrow for the sample's nine-character Code 128 at a scannable bar
+// width, or too short for a name, a price and a barcode. These stay in the
+// list: a shorter code or a QR code fits, and the page points to free layout.
+const TOO_SMALL: string[] = [
+  "roll-3",
+  "avery-5167",
+  "avery-l7651",
+  "dk-1221",
+  "dymo-30327",
+  "dymo-30332",
+  "dymo-30346",
+  "dymo-30347",
+  "inch-32x25",
+  "inch-38x25",
+  "mm-40x30",
+];
+test("the Shopify starting list prints on every named stock that has room for it", () => {
   const p = newShopify();
   assert.equal(validateProject(p).schema, "barcodemate-retail-1");
   const { items } = importShopifyProducts(shopifyTable(shopifySample)!);
   assert.equal(items.length, 4);
   p.lists.sku = items;
-  for (const [key, name] of shopifyRolls) {
-    p.paper = { ...presets[key] };
-    for (const printer of ["thermal", "zebra"] as const) {
+  const failed: string[] = [];
+  for (const { key, name, paper } of stocks) {
+    p.paper = { ...paper };
+    p.stock = key;
+    const sheet = paper.medium === "sheet";
+    for (const printer of sheet ? (["office"] as const) : (["thermal", "zebra"] as const)) {
       p.printer = printer;
       for (const dpi of printer === "zebra" ? [203, 300] : [300]) {
         p.dpi = dpi;
-        const r = renderWarehouse(validateProject(p), 0, false);
-        assert.equal(r.total, 4, `${name} ${printer} ${dpi}`);
-        assert.match(r.html, /Classic tee/);
+        try {
+          const r = renderWarehouse(validateProject(p), 0, false);
+          assert.equal(r.total, 4, `${name} ${printer} ${dpi}`);
+          assert.match(r.html, /Classic tee/);
+        } catch (e) {
+          if (!(e instanceof WarehouseError) || e.key !== "barcodeError") throw e;
+          if (!failed.includes(key)) failed.push(key);
+        }
       }
     }
   }
+  assert.deepEqual(failed.sort(), [...TOO_SMALL].sort());
 });

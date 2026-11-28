@@ -76,7 +76,10 @@ export async function openPdfLabel(
       heightMm = (size.height / 72) * 25.4;
     // A 4 × 6 in page is 101.6 × 152.4 mm, a hair over a 102 × 152 mm label.
     // Clip such a sliver rather than rescale every dot of a barcode for it.
-    const fit = Math.min(paper.pageWidth / widthMm, paper.pageHeight / heightMm);
+    const fit = Math.min(
+      paper.pageWidth / widthMm,
+      paper.pageHeight / heightMm,
+    );
     const scale = fit >= 0.98 ? 1 : fit;
     const viewport = page.getViewport({ scale: (scale * d * 25.4) / 72 });
     const canvas = document.createElement("canvas");
@@ -95,7 +98,8 @@ export async function openPdfLabel(
     const { canvas, context } = first;
     const image = context.getImageData(0, 0, canvas.width, canvas.height);
     for (let i = 0; i < image.data.length; i += 4) {
-      const ink = (image.data[i] + image.data[i + 1] + image.data[i + 2]) / 3 < 128;
+      const ink =
+        (image.data[i] + image.data[i + 1] + image.data[i + 2]) / 3 < 128;
       image.data[i] = image.data[i + 1] = image.data[i + 2] = ink ? 0 : 255;
       image.data[i + 3] = 255;
     }

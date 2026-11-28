@@ -94,8 +94,7 @@ test("warehouse navigation, native PDF, CSV mapping, ZPL and isolated TCP delive
       .click();
     await expect(p.getByLabel("Code 1", { exact: true })).toHaveValue("000123");
     await expect(preview.locator(".label")).toHaveCount(3);
-    await p.locator("[data-printer=thermal]").click();
-    await p.getByTestId("warehouse-protocol").selectOption("zebra");
+    await p.locator("[data-printer=zebra]").click();
     await p.locator("[data-testid=warehouse-paper]").selectOption("roll-2");
     await p.locator("[data-field=pageWidth] input").fill("100");
     await p.locator("[data-field=width] input").fill("47");
@@ -301,8 +300,7 @@ test("Zebra selection checks saved addresses, blocks mismatches and ignores stal
     );
     await p.locator("[data-workspace=scenarios]").click();
     await p.locator("#case-warehouse .hm-case-open").click();
-    await p.locator("[data-printer=thermal]").click();
-    await p.getByTestId("warehouse-protocol").selectOption("zebra");
+    await p.locator("[data-printer=zebra]").click();
     const diagnostics = p.getByTestId("zebra-diagnostics");
     await expect(diagnostics).toHaveAttribute("data-state", "ready");
     expect(await app.evaluate(() => (globalThis as any).__checks.length)).toBe(
@@ -338,9 +336,9 @@ test("Zebra selection checks saved addresses, blocks mismatches and ignores stal
     await expect(
       p.getByLabel("I have checked the loaded", { exact: false }),
     ).not.toBeChecked();
-    await p.getByTestId("warehouse-protocol").selectOption("thermal");
+    await p.locator("[data-printer=thermal]").click();
     await expect(diagnostics).toHaveCount(0);
-    await p.getByTestId("warehouse-protocol").selectOption("zebra");
+    await p.locator("[data-printer=zebra]").click();
     await expect(diagnostics.locator(".wh-device")).toContainText("ZD621");
     expect(await app.evaluate(() => (globalThis as any).__checks.length)).toBe(
       6,

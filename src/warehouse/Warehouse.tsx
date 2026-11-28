@@ -3,7 +3,6 @@ import {
   newWarehouse,
   newRetail,
   newShopify,
-  shopifyRolls,
   validateProject,
   renderWarehouse,
   sampleProject,
@@ -28,6 +27,13 @@ import { RetailEditor, retailSample } from "../retail/RetailEditor";
 import { SHOPIFY_STORE, shopifySample } from "../retail/shopify";
 import { RackDiagram } from "./RackDiagram";
 import { PrinterIcon } from "./PrinterIcon";
+import {
+  homeSheet,
+  printerModels,
+  stockOf,
+  stocks,
+  type StockGroup,
+} from "./stock";
 import { ZebraPrinter } from "./ZebraPrinter";
 import { printerHttpUrl } from "./httpPrinter";
 import { PrinterLinkDialog } from "./PrinterLinkDialog";
@@ -81,12 +87,7 @@ export function Warehouse({
       : "BarcodeMate-warehouse";
   // Free layout starts on the paper chosen here, named after the stock.
   const ownDesign = (p: WarehouseProject) => {
-    const key = Object.keys(presets).find(
-      (name) => JSON.stringify(presets[name]) === JSON.stringify(p.paper),
-    );
-    const stock =
-      shopifyRolls.find(([name]) => name === key)?.[1] ??
-      (key === "letter" ? "Avery 5160" : key === "a4" ? "A4" : "");
+    const stock = stockOf(p)?.name ?? "";
     const query = new URLSearchParams({
       paper: `${p.paper.width}x${p.paper.height}`,
       dpi: String(p.printer === "zebra" ? p.dpi : 300),
@@ -521,17 +522,65 @@ export function Warehouse({
     }
     setLinkedHost("");
   };
-  const selectPrinter = (printer: "office" | "thermal" | "zebra") => {
-    if ((printer === "office") === (project.printer === "office")) return;
+  const selectPrinter = (
+    printer: "office" | "thermal" | "zebra",
+    model = project.model,
+  ) => {
+    const chosen = { printer, model: model || undefined };
+    if (printer === project.printer && chosen.model === project.model) return;
+    // Rolls stay loaded when moving between the two kinds of label printer.
+    if ((printer === "office") === (project.printer === "office"))
+      return patch(chosen);
     patch({
-      printer,
-      paper: { ...(printer === "office" ? presets.a4 : presets["roll-1"]) },
+      ...chosen,
+      paper: {
+        ...(printer === "office"
+          ? presets[homeSheet()]
+          : presets[shopify ? "label-54x25" : "roll-1"]),
+      },
+      stock: undefined,
       dpi: 300,
       start: 0,
       offsetX: 0,
       offsetY: 0,
     });
   };
+  const stock = stockOf(project);
+  const sheet =
+    project.paper.pageWidth > 213 && project.paper.pageWidth < 219
+      ? "letter"
+      : "a4";
+  const model = printerModels.find((m) => m.id === project.model);
+  const rollGroups: StockGroup[] = ["dymo", "brother", "inch", "multi"];
+  const preferred: StockGroup[] =
+    project.printer === "zebra" ? ["inch", "multi"] : (model?.groups ?? []);
+  const paperGroups: StockGroup[] =
+    project.printer === "office"
+      ? [sheet]
+      : [...preferred, ...rollGroups.filter((g) => !preferred.includes(g))];
+  const round = (n: number) => Math.round(n * 10) / 10;
+  const stockLabel = (s: (typeof stocks)[number]) => {
+    const p = s.paper;
+    const count = p.columns * p.rows;
+    const name =
+      s.key === "roll-102x152"
+        ? `102 × 152 mm · ${t("twoRows")}`
+        : s.group === "multi"
+          ? `${t("roll")} · ${p.columns} ${t("across")}`
+          : s.name;
+    if (/^[\d.]+ × [\d.]+ mm$/.test(name)) return name;
+    return `${name}${p.medium === "sheet" ? ` · ${t("perSheet").replace("{n}", String(count))}` : ""} · ${round(p.width)} × ${round(p.height)} mm`;
+  };
+  // Genuine stock that is dear per label: say so, and whether this printer
+  // leaves the owner any choice.
+  const cost =
+    stock?.cents && !customPaper
+      ? project.printer === "thermal" && model?.locked
+        ? "locked"
+        : project.printer === "thermal" && model?.open
+          ? "open"
+          : "plain"
+      : "";
   const num = (
     key: string,
     label: string,
@@ -732,11 +781,8 @@ export function Warehouse({
         <h2 id="wh-printer-heading">01 · {t("printer")}</h2>
         <fieldset disabled={busy} aria-labelledby="wh-printer-heading">
           <div className="wh-printer-options">
-            {(["office", "thermal"] as const).map((kind) => {
-              const selected =
-                kind === "office"
-                  ? project.printer === "office"
-                  : project.printer !== "office";
+            {(["office", "thermal", "zebra"] as const).map((kind) => {
+              const selected = project.printer === kind;
               return (
                 <div
                   key={kind}
@@ -749,11 +795,13 @@ export function Warehouse({
                     data-printer={kind}
                     onClick={() => selectPrinter(kind)}
                   >
-                    <PrinterIcon thermal={kind === "thermal"} />
+                    <PrinterIcon thermal={kind !== "office"} />
                     <span className="wh-printer-copy">
-                      <strong>{t(kind)}</strong>
+                      <strong>
+                        {t(kind === "zebra" ? "zebraDirect" : kind)}
+                      </strong>
                       <span>
-                        {t(kind === "office" ? "officeHelp" : "thermalHelp")
+                        {t(`${kind}Help`)
                           .split(" · ")
                           .map((line, index) => (
                             <span key={index}>{line}</span>
@@ -763,25 +811,26 @@ export function Warehouse({
                   </button>
                   {kind === "thermal" && (
                     <label className="wh-protocol">
-                      {t("protocol")}
+                      {t("printerModel")}
                       <select
-                        data-testid="warehouse-protocol"
+                        data-testid="warehouse-model"
                         disabled={busy}
-                        value={
-                          project.printer === "zebra" ? "zebra" : "thermal"
-                        }
-                        // Reaching for the brand list already says "thermal":
-                        // choose the card, so picking the brand shown first
-                        // (which fires no change event) still selects it.
+                        value={project.model ?? ""}
+                        // Reaching for the model list already says "label
+                        // printer": choose the card, so keeping the model
+                        // shown first (which fires no change event) still
+                        // selects it.
                         onPointerDown={() => selectPrinter("thermal")}
                         onChange={(e) => {
-                          const printer = e.target.value as "thermal" | "zebra";
-                          if (selected) patch({ printer });
-                          else selectPrinter(printer);
+                          selectPrinter("thermal", e.target.value);
                         }}
                       >
-                        <option value="thermal">{t("genericPdf")}</option>
-                        <option value="zebra">{t("zebra")}</option>
+                        <option value="">{t("anyModel")}</option>
+                        {printerModels.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name}
+                          </option>
+                        ))}
                       </select>
                     </label>
                   )}
@@ -1137,19 +1186,37 @@ export function Warehouse({
           <section className="wh-step">
             <h2>02 · {t("paperType")}</h2>
             <div className="wh-panel wh-paper-panel">
+              {project.printer === "office" && (
+                <div className="hm-tabs wh-sheet-size" data-testid="sheet-size">
+                  {(["a4", "letter"] as const).map((size) => (
+                    <button
+                      key={size}
+                      type="button"
+                      aria-pressed={sheet === size}
+                      onClick={() => {
+                        if (sheet === size) return;
+                        setCustomPaper(false);
+                        patch({
+                          paper: { ...presets[size] },
+                          stock: size,
+                          start: 0,
+                          offsetX: 0,
+                          offsetY: 0,
+                        });
+                      }}
+                    >
+                      {size === "a4"
+                        ? "A4 · 210 × 297 mm"
+                        : "Letter · 8.5 × 11 in"}
+                    </button>
+                  ))}
+                </div>
+              )}
               <label>
                 {t("preset")}
                 <select
                   data-testid="warehouse-paper"
-                  value={
-                    customPaper
-                      ? "custom"
-                      : Object.entries(presets).find(
-                          ([_, p]) =>
-                            JSON.stringify(normalizePaper(p)) ===
-                            JSON.stringify(normalizePaper(project.paper)),
-                        )?.[0] || "custom"
-                  }
+                  value={customPaper ? "custom" : (stock?.key ?? "custom")}
                   onChange={(e) => {
                     setCustomPaper(e.target.value === "custom");
                     if (e.target.value === "custom" && paperSettings.current)
@@ -1157,6 +1224,7 @@ export function Warehouse({
                     if (presets[e.target.value])
                       patch({
                         paper: { ...presets[e.target.value] },
+                        stock: e.target.value,
                         start: 0,
                         offsetX: 0,
                         offsetY: 0,
@@ -1164,32 +1232,48 @@ export function Warehouse({
                   }}
                 >
                   <option value="custom">{t("custom")}</option>
-                  {shopify &&
-                    project.printer !== "office" &&
-                    shopifyRolls.map(([key, name]) => (
-                      <option key={key} value={key}>
-                        {name} · {presets[key].width} × {presets[key].height} mm
-                      </option>
-                    ))}
-                  {(project.printer === "office"
-                    ? ["a4", "letter"]
-                    : ["roll-1", "roll-2", "roll-3", "roll-102x152"]
-                  ).map((key) => (
-                    <option key={key} value={key}>
-                      {shopify && key === "letter"
-                        ? "Avery 5160 · Letter"
-                        : key === "a4"
-                          ? "A4"
-                          : key === "letter"
-                            ? "Letter"
-                            : key === "roll-102x152"
-                              ? `102 × 152 mm · ${t("twoRows")}`
-                              : `${t("roll")} · ${key.slice(-1)} ${t("across")}`}{" "}
-                      · {presets[key].width} × {presets[key].height} mm
-                    </option>
-                  ))}
+                  {paperGroups.map((group) => {
+                    const options = stocks
+                      .filter((s) => s.group === group)
+                      .map((s) => (
+                        <option key={s.key} value={s.key}>
+                          {stockLabel(s)}
+                        </option>
+                      ));
+                    return paperGroups.length > 1 ? (
+                      <optgroup key={group} label={t(`group_${group}`)}>
+                        {options}
+                      </optgroup>
+                    ) : (
+                      options
+                    );
+                  })}
                 </select>
               </label>
+              {cost && (
+                <p className="wh-cost" data-testid="paper-cost">
+                  <strong>{t("costTitle")}</strong>{" "}
+                  {t("costGenuine")
+                    .replace("{name}", stock!.name)
+                    .replace("{low}", String(stock!.cents![0]))
+                    .replace("{high}", String(stock!.cents![1]))}{" "}
+                  {cost === "locked"
+                    ? t("costLocked")
+                    : cost === "open"
+                      ? t("costOpen")
+                      : ""}
+                  {!desktop && (
+                    <>
+                      {" "}
+                      <a
+                        href={`/${language === "zh-Hans" ? "zh-Hans" : "en"}/blog/label-paper-cost-dymo-avery-zebra/`}
+                      >
+                        {t("costLink")} →
+                      </a>
+                    </>
+                  )}
+                </p>
+              )}
               <details className="wh-paper-settings" ref={paperSettings}>
                 <summary>{t("paperSettings")}</summary>
                 <div className="wh-fields">

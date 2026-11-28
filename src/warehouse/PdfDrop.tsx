@@ -134,7 +134,11 @@ export function PdfDrop({
               : t("pdfActualSize")}
           </p>
           {mismatch && pageSize && (
-            <div className="wh-pdf-blocked" role="status" data-testid="pdf-mismatch">
+            <div
+              className="wh-pdf-blocked"
+              role="status"
+              data-testid="pdf-mismatch"
+            >
               <p>{t("pdfMismatch")}</p>
               <button
                 onClick={() =>

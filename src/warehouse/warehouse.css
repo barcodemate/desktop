@@ -50,8 +50,26 @@
 }
 .wh-printer-options {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
+}
+.wh-cost {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border: 1px solid #e4d3a4;
+  border-radius: 8px;
+  background: #fdf7e3;
+  color: #4d4320;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.wh-cost a {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+}
+.wh-sheet-size {
+  margin-bottom: 10px;
 }
 .wh-printer-card {
   background: #fff;
@@ -99,18 +117,12 @@
   font-size: 12px;
   color: #5c6d63;
 }
-.wh-printer-thermal {
-  display: flex;
-  align-items: center;
-}
 .wh-root .wh-printer-thermal > button {
-  flex: 1;
-  min-width: 0;
-  width: auto;
+  min-height: 0;
+  padding-bottom: 6px;
 }
 .wh-root .wh-protocol {
-  flex: 0 1 180px;
-  margin: 12px 14px 12px 0;
+  margin: 0 18px 14px 84px;
 }
 .wh-diagnostics {
   margin-top: 12px;
@@ -187,8 +199,7 @@
     width: 40px;
   }
   .wh-root .wh-protocol {
-    flex-basis: 125px;
-    margin-inline-end: 10px;
+    margin: 0 12px 12px 60px;
   }
 }
 .wh-paper-settings {
