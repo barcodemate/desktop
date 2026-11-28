@@ -444,3 +444,12 @@
   min-width: 0;
   height: auto;
 }
+/* A long name in the list (some languages need many words for "nothing saved yet") must shrink, not push the page wider than a phone. */
+.ds-title { min-width: 0; }
+.ds-library { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+.ds-root .ds-library select { min-width: 0; max-width: 100%; flex: 1 1 8rem; text-overflow: ellipsis; }
+/* Sizes and resolutions ("60 × 40 mm", "300 dpi") read left to right in every language; a choice written in the page's own script still follows that script. */
+.ds-root select,
+.ds-root select option {
+  unicode-bidi: plaintext;
+}

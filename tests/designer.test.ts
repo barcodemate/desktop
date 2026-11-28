@@ -383,3 +383,25 @@ test("a picture becomes printer dots: light colours survive as scattered dots, o
   assert.match(drawn, /image-rendering:pixelated/);
   assert.match(drawn, /href="data:image\/png;base64,BBBB"/);
 });
+
+test("the designer speaks every language the website does, with the same placeholders", async () => {
+  const { designMessages, designText } = await import("../src/designer/i18n");
+  const { readFileSync } = await import("node:fs");
+  const site = (JSON.parse(readFileSync(new URL("../../src/main/resources/i18n/languages.json", import.meta.url), "utf8")) as { code: string }[]).map((language) => language.code);
+  assert.deepEqual(Object.keys(designMessages).sort(), [...site].sort());
+  const keys = Object.keys(designMessages.en);
+  const tokens = (text: string) => (text.match(/\{detail\}|\{limit\}|\$\{[^}]*\}/g) ?? []).sort().join(" ");
+  for (const [code, words] of Object.entries(designMessages)) {
+    assert.deepEqual(Object.keys(words), keys, code);
+    for (const key of keys) {
+      const value = (words as Record<string, string>)[key];
+      assert.ok(value.trim(), `${code}/${key} is empty`);
+      assert.equal(tokens(value), tokens((designMessages.en as Record<string, string>)[key]), `${code}/${key}`);
+    }
+  }
+  // A filled-in sentence keeps its values, whatever order the language puts them in.
+  for (const code of ["fr", "ar", "ja", "bn", "tr"]) {
+    const sentence = designText(code, "sentOne", "3", "12");
+    assert.ok(sentence.includes("3") && sentence.includes("12") && !sentence.includes("{"), `${code}: ${sentence}`);
+  }
+});

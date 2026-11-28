@@ -1,5 +1,7 @@
-// The designer's own words. Simplified and Traditional Chinese are written
-// here; every other language reads the English until it is translated.
+// The designer's own words. English and the two written forms of Chinese are
+// written here; the other twenty-one languages are in messages.json, which
+// tests/designer.test.ts holds to exactly this set of keys and placeholders.
+import more from "./messages.json";
 const en = {
   title: "Free layout",
   description:
@@ -492,6 +494,7 @@ export const designMessages: Record<string, Record<DesignKey, string>> = {
   en,
   "zh-Hans": zh,
   "zh-Hant": hant,
+  ...(more as Record<string, Record<DesignKey, string>>),
 };
 export const designText = (language: string, key: DesignKey, detail = "", limit = ""): string =>
   (designMessages[language] ?? en)[key].replace("{detail}", detail).replace("{limit}", limit);
