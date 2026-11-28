@@ -540,6 +540,8 @@ export const printerModels: {
   id: string;
   name: string;
   groups: StockGroup[];
+  // The stock loaded when this model is picked.
+  paper: string;
   // Refuses rolls without the maker's chip.
   locked?: boolean;
   // Known to take third-party rolls.
@@ -549,22 +551,40 @@ export const printerModels: {
     id: "dymo-450",
     name: "Dymo LabelWriter 450 · 4XL",
     groups: ["dymo"],
+    paper: "label-54x25",
     open: true,
   },
   {
     id: "dymo-550",
     name: "Dymo LabelWriter 550 · 550 Turbo · 5XL",
     groups: ["dymo"],
+    paper: "label-54x25",
     locked: true,
   },
-  { id: "dymo-wireless", name: "Dymo LabelWriter Wireless", groups: ["dymo"] },
-  { id: "brother-ql", name: "Brother QL", groups: ["brother"] },
-  { id: "zebra", name: "Zebra ZD · GK · GX", groups: ["inch", "multi"] },
-  { id: "rollo", name: "Rollo", groups: ["inch"] },
+  {
+    id: "dymo-wireless",
+    name: "Dymo LabelWriter Wireless",
+    groups: ["dymo"],
+    paper: "label-54x25",
+  },
+  {
+    id: "brother-ql",
+    name: "Brother QL",
+    groups: ["brother"],
+    paper: "dk-1201",
+  },
+  {
+    id: "zebra",
+    name: "Zebra ZD · GK · GX",
+    groups: ["inch", "multi"],
+    paper: "label-51x25",
+  },
+  { id: "rollo", name: "Rollo", groups: ["inch"], paper: "inch-102x152" },
   {
     id: "shipping",
     name: "Munbyn · Jadens · Phomemo · iDPRT",
     groups: ["inch"],
+    paper: "inch-102x152",
   },
 ];
 

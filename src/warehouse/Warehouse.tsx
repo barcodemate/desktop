@@ -529,21 +529,40 @@ export function Warehouse({
   ) => {
     const chosen = { printer, model: model || undefined };
     if (printer === project.printer && chosen.model === project.model) return;
-    // Rolls stay loaded when moving between the two kinds of label printer.
-    if ((printer === "office") === (project.printer === "office"))
-      return patch(chosen);
-    patch({
-      ...chosen,
-      paper: {
-        ...(printer === "office"
-          ? presets[homeSheet()]
-          : presets[shopify ? "label-54x25" : "roll-1"]),
-      },
-      stock: undefined,
-      dpi: 300,
+    const picked = printerModels.find((m) => m.id === chosen.model);
+    const load = (key: string) => ({
+      paper: { ...presets[key] },
+      stock: key,
       start: 0,
       offsetX: 0,
       offsetY: 0,
+    });
+    if ((printer === "office") === (project.printer === "office")) {
+      // A newly picked model brings its usual stock, unless the roll already
+      // loaded is one it takes. Otherwise rolls stay put between label
+      // printers.
+      const current = stockOf(project);
+      return patch(
+        printer === "thermal" &&
+          picked &&
+          chosen.model !== project.model &&
+          !(current && picked.groups.includes(current.group))
+          ? { ...chosen, ...load(picked.paper) }
+          : chosen,
+      );
+    }
+    patch({
+      ...chosen,
+      ...load(
+        printer === "office"
+          ? homeSheet()
+          : printer === "thermal" && picked
+            ? picked.paper
+            : shopify
+              ? "label-54x25"
+              : "roll-1",
+      ),
+      dpi: 300,
     });
   };
   const stock = stockOf(project);
