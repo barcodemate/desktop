@@ -1196,7 +1196,7 @@ export function Warehouse({
             <div className="wh-panel wh-paper-panel">
               {project.printer === "office" && (
                 <div className="hm-tabs wh-sheet-size" data-testid="sheet-size">
-                  {(["a4", "letter"] as const).map((size) => (
+                  {(["letter", "a4"] as const).map((size) => (
                     <button
                       key={size}
                       type="button"
