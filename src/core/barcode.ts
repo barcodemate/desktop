@@ -49,7 +49,12 @@ function contrast(a: string, b: string) {
   const l = [lum(a), lum(b)].sort((x, y) => y - x);
   return (l[0] + 0.05) / (l[1] + 0.05);
 }
-export function encode(d: Design) {
+/**
+ * How a caption is fitted into a label: a smaller size than the design's text, and at most
+ * so many lines above and below (the last one kept ends in an ellipsis).
+ */
+export type CaptionFit = { size?: number; lines?: [number, number]; room?: number };
+export function encode(d: Design, fit: CaptionFit = {}) {
   validateDesign(d);
   const type = catalog.find((t) => t.id === d.type)!;
   const data = prepareData(d);
@@ -121,10 +126,23 @@ export function encode(d: Design) {
     height = +match[2];
   if (width * height > 40_000_000 || width > 24000 || height > 24000)
     throw Error("Image too large; reduce DPI or content.");
-  const fontpx = (d.textSize * d.dpi) / 72;
-  const captionHeight = fontpx * 1.55;
-  const top = d.captionAbove ? captionHeight : 0,
-    bottom = d.captionBelow ? captionHeight : 0;
+  const fontpx = ((fit.size ?? d.textSize) * d.dpi) / 72;
+  // Captions wrap to the barcode's width, and keep the line breaks typed into them.
+  // On a label, the captions may use its whole width (fit.room, in mm across the caption).
+  const across = fit.room ? Math.max(width, (fit.room * d.dpi) / 25.4) : width,
+    shift = (across - width) / 2;
+  const lineHeight = fontpx * 1.25,
+    room = Math.max(fontpx, across - fontpx * 0.5);
+  const wrapped = [d.captionAbove, d.captionBelow].map((text) =>
+    text ? captionLines(text, fontpx, room) : [],
+  );
+  const [above, below] = wrapped.map((lines, i) =>
+    fit.lines ? shorten(lines, fit.lines[i], fontpx, room) : lines,
+  );
+  const captionHeight = (lines: string[]) =>
+    lines.length ? fontpx * 1.55 + (lines.length - 1) * lineHeight : 0;
+  const top = captionHeight(above),
+    bottom = captionHeight(below);
   let inner = svg.replace(/^.*?<svg[^>]*>/s, "").replace(/<\/svg>\s*$/, "");
   if (d.logo) {
     if (!["qrcode", "azteccode", "datamatrix"].includes(d.type))
@@ -134,12 +152,17 @@ export function encode(d: Design) {
     const size = (Math.min(width, height) * d.logoPercent) / 100;
     inner += `<rect x="${(width - size) / 2 - 3}" y="${(height - size) / 2 - 3}" width="${size + 6}" height="${size + 6}" fill="${d.background}"/><image href="${d.logo}" x="${(width - size) / 2}" y="${(height - size) / 2}" width="${size}" height="${size}"/>`;
   }
-  inner = `<g transform="translate(0 ${top})">${inner}</g>`;
-  const caption = (text: string, y: number) =>
-    `<text x="${width / 2}" y="${y}" text-anchor="middle" fill="${d.foreground}" font-family="Arial,sans-serif" font-size="${fontpx}">${xml(text)}</text>`;
-  if (d.captionAbove) inner += caption(d.captionAbove, fontpx * 1.15);
-  if (d.captionBelow)
-    inner += caption(d.captionBelow, top + height + fontpx * 1.15);
+  inner = `<g transform="translate(${shift} ${top})">${inner}</g>`;
+  width = across;
+  const caption = (lines: string[], y: number) =>
+    lines
+      .map(
+        (text, i) =>
+          `<text x="${width / 2}" y="${y + i * lineHeight}" text-anchor="middle" fill="${d.foreground}" font-family="Arial,sans-serif" font-size="${fontpx}">${xml(text)}</text>`,
+      )
+      .join("");
+  inner += caption(above, fontpx * 1.15);
+  inner += caption(below, top + height + fontpx * 1.15);
   height += top + bottom;
   if (d.rotation === 90) {
     inner = `<g transform="translate(${height} 0) rotate(90)">${inner}</g>`;
@@ -187,5 +210,65 @@ export function encode(d: Design) {
     actualModule,
     pixelsPerModule,
     warnings,
+    /** Lines the captions take, wrapped, before any limit. */
+    captionLines: [wrapped[0].length, wrapped[1].length] as [number, number],
+    /** Whether a limit left part of a caption out. */
+    captionCut: above.length < wrapped[0].length || below.length < wrapped[1].length,
   };
+}
+/** The first lines of a caption, the last of them ending in an ellipsis that fits the room. */
+function shorten(lines: string[], limit: number, fontpx: number, room: number) {
+  if (lines.length <= limit) return lines;
+  const kept = lines.slice(0, Math.max(0, limit));
+  if (kept.length) {
+    let last = kept[kept.length - 1];
+    while (last && textWidth(last + "…", fontpx) > room) last = [...last].slice(0, -1).join("");
+    kept[kept.length - 1] = last.trimEnd() + "…";
+  }
+  return kept;
+}
+
+// Ideographs, kana and Hangul may break between any two characters; other scripts at spaces.
+const WIDE =
+  /[\u1100-\u11ff\u2e80-\u9fff\ua960-\ua97f\uac00-\ud7af\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]|[\u{20000}-\u{3fffd}]/u;
+type Measure = { font: string; measureText(text: string): { width: number } };
+let measure: Measure | null | undefined;
+/** The width a line takes in the caption font: measured where a canvas exists, estimated otherwise. */
+function textWidth(text: string, fontpx: number) {
+  if (measure === undefined) {
+    try {
+      measure =
+        typeof OffscreenCanvas === "undefined"
+          ? null
+          : (new OffscreenCanvas(1, 1).getContext("2d") as unknown as Measure | null);
+    } catch {
+      measure = null;
+    }
+  }
+  if (measure) {
+    measure.font = `${fontpx}px Arial,sans-serif`;
+    return measure.measureText(text).width;
+  }
+  let em = 0;
+  for (const c of text)
+    em += WIDE.test(c) ? 1 : /[\sil.,:;!|'1]/.test(c) ? 0.3 : /[mwMW@%]/.test(c) ? 0.85 : 0.6;
+  return em * fontpx;
+}
+/** A caption as the lines it is drawn in: the typed line breaks kept, each line wrapped to the room. */
+export function captionLines(text: string, fontpx: number, room: number) {
+  const lines: string[] = [];
+  for (const paragraph of text.replace(/\r\n?/g, "\n").split("\n")) {
+    const pieces = (paragraph.match(new RegExp(`${WIDE.source}|\\s+|(?:(?!${WIDE.source})\\S)+`, "gu")) ?? [])
+      // A word wider than the room is broken where it reaches the edge.
+      .flatMap((piece) => (textWidth(piece, fontpx) > room ? [...piece] : [piece]));
+    let line = "";
+    for (const piece of pieces) {
+      if (line.trim() && textWidth(line + piece, fontpx) > room) {
+        lines.push(line.trimEnd());
+        line = piece.trimStart();
+      } else line += piece;
+    }
+    lines.push(line.trimEnd());
+  }
+  return lines;
 }

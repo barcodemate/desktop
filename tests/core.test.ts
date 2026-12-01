@@ -17,6 +17,7 @@ import {
   suggestType,
   sequence,
   labelPages,
+  labelSheets,
   labelDocument,
 } from "../src/core/batch";
 import { wifi, vcard, gs1 } from "../src/core/assistants";
@@ -153,6 +154,35 @@ test("default label layout fits real barcode and labels preserve quantities and 
   assert.equal(pages[1].match(/class="label"/g)?.length, 2);
   assert.ok(labelDocument(p).includes("@page{size:210mm 297mm"));
 });
+test("captions shrink, then shorten, to fit their label; the barcode keeps its size and nothing is blocked", () => {
+  const p = newProject();
+  const text = (svg: string) => [...svg.matchAll(/<text [^>]*font-size="([\d.]+)"[^>]*>([^<]*)<\/text>/g)];
+  const bars = (svg: string) => /<g transform="translate\([\d.]+ [\d.]+\)">(.*?)<\/g>/s.exec(svg)?.[1];
+  // A short caption: as designed, no note.
+  p.design.captionBelow = "Tea";
+  const plain = labelSheets(p);
+  assert.deepEqual(plain.notes, []);
+  assert.ok(!plain.pages[0].includes("data-caption"));
+  // Longer: drawn smaller, and said so, at the page it is on.
+  p.design.captionBelow = "Organic green tea from the spring harvest, keep dry and away from sunlight; best before the date on the lid";
+  const smaller = labelSheets(p);
+  assert.equal(smaller.notes.length, 1);
+  assert.equal(smaller.notes[0].cut, false);
+  assert.ok(smaller.notes[0].size < p.design.textSize && smaller.notes[0].size >= 6);
+  assert.ok(smaller.pages[0].includes('data-caption="smaller"'));
+  // Far too long: the smallest size, the lines that fit, the last ending in "…"; still printed.
+  p.design.captionBelow = "Organic green tea from the spring harvest. ".repeat(4).trim();
+  const cut = labelSheets(p);
+  assert.equal(cut.notes[0].cut, true);
+  assert.equal(cut.notes[0].size, 6);
+  assert.ok(cut.pages[0].includes('data-caption="cut"'));
+  const lines = text(cut.pages[0].split('class="label"')[1]);
+  assert.ok(lines.at(-1)![2].endsWith("…"));
+  // The barcode drawn the same in all three.
+  const first = (r: { pages: string[] }) => bars(r.pages[0].split('class="label"')[1]);
+  assert.equal(first(smaller), first(plain));
+  assert.equal(first(cut), first(plain));
+});
 test("oversized labels, invalid quantities and malformed projects fail without silent resizing", () => {
   const p = newProject();
   p.layout.width = 100;
@@ -175,6 +205,26 @@ test("rotation swaps dimensions and captions escape markup", () => {
   assert.ok(c.heightMm > a.heightMm);
   assert.ok(!c.svg.includes("<script>"));
   assert.match(c.svg, /&lt;script&gt;/);
+});
+test("captions keep typed line breaks and wrap to the barcode's width", async () => {
+  const { captionLines } = await import("../src/core/barcode");
+  const d = defaultDesign(),
+    lines = (svg: string) => [...svg.matchAll(/<text [^>]*>([^<]*)<\/text>/g)].map((m) => m[1]);
+  // One short line: drawn as before, at the same height.
+  const one = encode({ ...d, captionBelow: "Tea" });
+  assert.deepEqual(lines(one.svg).slice(-1), ["Tea"]);
+  // Typed line breaks are kept; each line adds one line's height.
+  const two = encode({ ...d, captionBelow: "Tea\nA-100" });
+  assert.deepEqual(lines(two.svg).slice(-2), ["Tea", "A-100"]);
+  assert.ok(two.heightMm > one.heightMm);
+  // A long caption wraps at spaces, Chinese between characters, and nothing passes the barcode's edge.
+  const long = "Organic green tea from the spring harvest, keep dry and away from sunlight";
+  const wrapped = encode({ ...d, captionBelow: long });
+  assert.ok(lines(wrapped.svg).length > lines(one.svg).length, "wrapped into several lines");
+  assert.equal(lines(wrapped.svg).slice(lines(one.svg).length - 1).join(" "), long);
+  assert.deepEqual(captionLines("有机绿茶春季采摘请于阴凉干燥处保存", 10, 45), ["有机绿茶", "春季采摘", "请于阴凉", "干燥处保", "存"]);
+  assert.deepEqual(captionLines("ABCDEFGHIJ", 10, 30), ["ABCDE", "FGHIJ"]);
+  assert.deepEqual(captionLines("one two\n\nthree", 10, 1000), ["one two", "", "three"]);
 });
 test("GS1, Wi-Fi and contact assistants escape structural data", () => {
   assert.equal(

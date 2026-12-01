@@ -44,7 +44,7 @@ const crc32 = (data: Uint8Array) => {
   }
   return (crc ^ 0xffffffff) >>> 0;
 };
-function pngDpi(bytes: Uint8Array, dpi: number) {
+export function pngDpi(bytes: Uint8Array, dpi: number) {
   const chunk = new Uint8Array(21),
     v = new DataView(chunk.buffer);
   v.setUint32(0, 9);

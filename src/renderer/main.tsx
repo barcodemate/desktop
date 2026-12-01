@@ -70,7 +70,7 @@ import {
   suggestType,
   sequence,
   rowsToCSV,
-  labelPages,
+  labelSheets,
   labelDocument,
 } from "../core/batch";
 import { wifi, vcard, gs1 } from "../core/assistants";
@@ -199,7 +199,6 @@ function App() {
   const [project, setProject] = useState(() => freshProject(initialLanguage())),
     [tab, setTab] = useState<Tab>("design"),
     [modal, setModal] = useState<Modal>(null),
-    [usageOn, setUsageOn] = useState(false),
     [usageLog, setUsageLog] = useState<{ at: string; event: string; type: string }[]>([]),
     [language, setLanguage] = useState(initialLanguage),
     [theme, setTheme] = useState(localStorage.getItem("theme") || "light");
@@ -351,7 +350,6 @@ function App() {
    * hint so both routes leave the project in the same state.
    */
   const chooseType = (t: (typeof catalog)[number]) => {
-    count("app_generate", t.id);
     design({ type: t.id, data: t.sample, options: "{}", logo: "" });
   };
   const importFile = () =>
@@ -431,14 +429,14 @@ function App() {
     return () => { cancelled = true; clearTimeout(timer); };
   }, []);
   useEffect(() => {
-    // Ask once, on the first run. Until there is an answer, nothing is sent.
+    // The notice comes first. Until it is agreed to, nothing is sent and the
+    // app stays behind it.
     let cancelled = false;
     void window.desktop.usage
       .state()
       .then((state) => {
         if (cancelled) return;
-        setUsageOn(state.enabled);
-        if (!state.decided) setModal((open) => open ?? "usage-ask");
+        if (!state.decided) setModal("usage-ask");
         else if (state.enabled) void window.desktop.usage.track("app_start", info.version);
       })
       .catch(() => {});
@@ -499,7 +497,7 @@ function App() {
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setModal(null);
+        setModal((open) => (open === "usage-ask" ? open : null));
         setFailure("");
       }
       if ((e.ctrlKey || e.metaKey) && e.key === "k") {
@@ -518,6 +516,26 @@ function App() {
       return { value: null, error: errorText(e) };
     }
   }, [project.design]);
+  // A barcode counts as generated when the person's own input has encoded and
+  // then stood still for a moment: not each keystroke, not the sample a format
+  // opens with, and not whatever was on screen when the app started.
+  const generated = useRef<string | null>(null);
+  useEffect(() => {
+    const { type, data, options } = project.design;
+    const key = type + "\n" + data + "\n" + options;
+    if (generated.current === null) { generated.current = key; return; }
+    if (tab !== "design" || !result.value || generated.current === key) return;
+    if (catalog.find((t) => t.id === type)?.sample === data) return;
+    const timer = setTimeout(() => {
+      generated.current = key;
+      count("app_generate", type);
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [result, tab]);
+  // Which part of the app is in use. The menu of scenarios is not a feature.
+  useEffect(() => {
+    if (tab !== "scenarios") count("app_open", tab);
+  }, [tab]);
   const [rowStatuses, setRowStatuses] = useState<string[]>([]),
     [validating, setValidating] = useState(false);
   useEffect(() => {
@@ -580,11 +598,11 @@ function App() {
     };
   }, [modal]);
   const labelResult = useMemo(() => {
-    if (tab !== "labels") return { pages: [], error: "" };
+    if (tab !== "labels") return { pages: [], notes: [], error: "" };
     try {
-      return { pages: labelPages(project), error: "" };
+      return { ...labelSheets(project), error: "" };
     } catch (e) {
-      return { pages: [], error: errorText(e) };
+      return { pages: [], notes: [], error: errorText(e) };
     }
   }, [tab, project]);
   const table = useMemo(() => {
@@ -1240,15 +1258,17 @@ function App() {
           {tab === "home" && (
             <HomeLabels
               language={language}
-              onPrint={(html, paper, pdf) =>
-                window.desktop.print({
+              onPrint={async (html, paper, pdf) => {
+                const done = await window.desktop.print({
                   html,
                   width: paper.pageWidth,
                   height: paper.pageHeight,
                   pdf,
                   name: "BarcodeMate-home",
-                })
-              }
+                });
+                count(done ? "app_print" : "app_cancel", done ? (pdf ? "pdf" : "system") : "print");
+                return done;
+              }}
               onSave={(content) =>
                 window.desktop.saveFile({
                   name: "BarcodeMate-home.json",
@@ -1445,9 +1465,10 @@ function App() {
                           ? L("Caption below", "下方说明")
                           : L("Caption above", "上方说明")}
                       </span>
-                      <input
+                      <textarea
                         value={project.design[key]}
                         maxLength={200}
+                        rows={Math.min(4, Math.max(1, project.design[key].split("\n").length))}
                         onChange={(e) => design({ [key]: e.target.value })}
                       />
                     </label>
@@ -2277,6 +2298,48 @@ function App() {
                       {labelResult.pages.length} {L("pages", "页")}
                     </span>
                   </div>
+                  {labelResult.notes.length > 0 && (
+                    <div className="caption-notes" role="status">
+                      <p>
+                        {L(
+                          "Some captions were fitted to their labels. The preview shows them as they will print, framed here only: amber for a smaller size, red for a caption cut short.",
+                          "部分说明已按标签大小调整。预览就是打印出来的样子，边框只在这里显示，不会印出：黄框是字号缩小了，红框是放不下被截短了。",
+                        )}
+                      </p>
+                      <ul>
+                        {labelResult.notes.slice(0, 5).map((note, i) => (
+                          <li key={i} data-cut={note.cut}>
+                            <span>
+                              {note.cut
+                                ? L(
+                                    "Page {page} · “{name}”: still too long at {size} pt, so only the lines that fit are printed, ending in “…”. Shorten it or choose a taller label.",
+                                    undefined,
+                                    { page: note.page + 1, name: note.name, size: note.size },
+                                  )
+                                : L(
+                                    "Page {page} · “{name}”: caption reduced from {from} pt to {size} pt to fit the label.",
+                                    undefined,
+                                    { page: note.page + 1, name: note.name, from: note.from, size: note.size },
+                                  )}
+                            </span>
+                            <button
+                              className="secondary"
+                              onClick={() => setPage(note.page)}
+                            >
+                              {L("Show", "查看")}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                      {labelResult.notes.length > 5 && (
+                        <p>
+                          {L("And {count} more.", undefined, {
+                            count: labelResult.notes.length - 5,
+                          })}
+                        </p>
+                      )}
+                    </div>
+                  )}
                   <div
                     className={
                       "sheet-stage " +
@@ -2601,7 +2664,7 @@ function App() {
         <div
           className="modal-overlay"
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setModal(null);
+            if (e.target === e.currentTarget && modal !== "usage-ask") setModal(null);
           }}
         >
           <section
@@ -2620,13 +2683,15 @@ function App() {
                       ? L("Data assistant", "数据助手")
                       : L("About BarcodeMate", "关于 BarcodeMate")}
               </h2>
-              <button
-                className="icon-button"
-                aria-label={L("Close")}
-                onClick={() => setModal(null)}
-              >
-                <X size={21} />
-              </button>
+              {modal !== "usage-ask" && (
+                <button
+                  className="icon-button"
+                  aria-label={L("Close")}
+                  onClick={() => setModal(null)}
+                >
+                  <X size={21} />
+                </button>
+              )}
             </div>
             {failure && (
               <div role="alert" className="error-banner">
@@ -3007,45 +3072,43 @@ function App() {
             )}
             {modal === "usage-ask" && (
               <>
-                <h2>{L("Help improve BarcodeMate?", "帮助改进 BarcodeMate？")}</h2>
+                <h2>{L("BarcodeMate counts how it is used", "BarcodeMate 会统计使用情况")}</h2>
                 <p>
                   {L(
-                    "The app can send a count of which features get used. It is off unless you turn it on here.",
-                    "客户端可以发送各功能被使用的次数统计。除非你在这里开启，否则不会发送。",
+                    "This app is free, and anonymous counts are the only way we learn whether anyone uses it. They are part of the app and cannot be switched off.",
+                    "这个应用免费，匿名计数是我们得知有没有人在用的唯一办法。它是应用的一部分，不能关闭。",
                   )}
                 </p>
                 <p>
                   {L(
-                    "Each message is two short words, for example app_export and png. Barcode content, names, file paths and error text are never included, and there is no account, device or session identifier.",
-                    "每条消息只有两个短词，例如 app_export 和 png。绝不包含条码内容、名称、文件路径或错误信息，也没有任何账号、设备或会话标识。",
+                    "We count three things: that the app was started, which feature was opened, and whether a barcode was made and then printed or saved, or whether that step failed.",
+                    "我们只统计三件事：应用启动了；打开了哪个功能；条码有没有成功生成，并打印或保存出来，还是在这一步失败了。",
+                  )}
+                </p>
+                <p>
+                  {L(
+                    "What your barcodes contain is not our business and is never sent. Each message is two short words, for example app_print and pdf. No barcode content, names, file paths or error text, and no account, device or session identifier.",
+                    "你的条码里写了什么与我们无关，也绝不会发送。每条消息只有两个短词，例如 app_print 和 pdf。不含条码内容、名称、文件路径或错误信息，也没有任何账号、设备或会话标识。",
                   )}
                 </p>
                 <p className="muted-note">
                   {L(
-                    "You can see every message this app has sent, and change your mind, under the version number at any time.",
-                    "你随时可以在版本号菜单里查看本机已发送的每一条消息，也可以随时改变选择。",
+                    "Every message this app sends is also kept on this computer. You can read the full record at any time under the version number.",
+                    "本应用发出的每一条消息都会同时留在本机。你随时可以在版本号菜单里查看完整记录。",
                   )}
                 </p>
                 <div className="modal-actions">
-                  <button
-                    onClick={async () => {
-                      await window.desktop.usage.decide(false);
-                      setUsageOn(false);
-                      setModal(null);
-                    }}
-                  >
-                    {L("No thanks", "不用了")}
-                  </button>
+                  <button onClick={() => window.close()}>{L("Quit", "退出")}</button>
                   <button
                     className="primary"
                     onClick={async () => {
-                      const next = await window.desktop.usage.decide(true);
-                      setUsageOn(next.enabled);
+                      await window.desktop.usage.accept();
                       setModal(null);
                       void window.desktop.usage.track("app_start", info.version);
+                      count("app_open", tab);
                     }}
                   >
-                    {L("Yes, send counts", "可以，发送计数")}
+                    {L("Agree and continue", "同意并继续")}
                   </button>
                 </div>
               </>
@@ -3103,22 +3166,12 @@ function App() {
                 </p>
                 <p>
                   {L(
-                    "All barcode data, images, and projects are processed locally. No cloud account. Usage counts are off until you turn them on, and never contain barcode content. The only other request this app makes on its own is the daily version check below.",
-                    "所有条码数据、图片和项目都在本机处理。无需云端账号。使用计数默认关闭，开启后也只发送匿名计数，绝不包含条码内容。除下方每日一次的版本检查外，本应用不会自行发出其他请求。",
+                    "All barcode data, images, and projects are processed locally. No cloud account. The app sends anonymous counts of which features are used and whether a barcode was made, printed or saved; they never contain barcode content. The only other request this app makes on its own is the daily version check below.",
+                    "所有条码数据、图片和项目都在本机处理。无需云端账号。应用会发送匿名计数：用了哪个功能、条码有没有成功生成并打印或保存；其中绝不包含条码内容。除下方每日一次的版本检查外，本应用不会自行发出其他请求。",
                   )}
                 </p>
                 <div className="usage-setting">
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={usageOn}
-                      onChange={async (e) => {
-                        const next = await window.desktop.usage.decide(e.target.checked);
-                        setUsageOn(next.enabled);
-                      }}
-                    />
-                    <span>{L("Send anonymous usage counts", "发送匿名使用计数")}</span>
-                  </label>
+                  <span>{L("Anonymous usage counts are always on", "匿名使用计数始终开启")}</span>
                   <button
                     className="link-button"
                     onClick={async () => {

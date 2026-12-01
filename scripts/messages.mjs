@@ -37,6 +37,9 @@ export function ownedMessages() {
   // Messages no L() call can express: native menus, and anything carrying a
   // {placeholder}, since those calls pass a values object and not two literals.
   Object.assign(pairs,{
+'Page {page} · “{name}”: caption reduced from {from} pt to {size} pt to fit the label.':'第 {page} 页 · “{name}”：说明从 {from} pt 缩小到 {size} pt，以放进标签。',
+'Page {page} · “{name}”: still too long at {size} pt, so only the lines that fit are printed, ending in “…”. Shorten it or choose a taller label.':'第 {page} 页 · “{name}”：缩到 {size} pt 仍放不下，只印出放得下的几行，以“…”结尾。可缩短说明或换更高的标签。',
+'And {count} more.':'另有 {count} 个。',
 'Preparing pages…':'正在准备页面…','Exporting batch':'正在批量导出',
 'Design':'设计条码','Batch data':'批量数据','Labels & print':'标签与打印','Project library':'项目库','Read a barcode':'识别条码',
 'Language':'语言','Language follows your system on first launch.':'首次启动时按系统语言选择。','Search languages':'搜索语言',

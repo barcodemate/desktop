@@ -28,7 +28,7 @@ test('desktop submits only explicitly, uses IPC for images, and withdraws public
  try{
   const page=await app.firstWindow();await page.waitForSelector('h1');await page.locator('#language-select').selectOption('en');expect(calls).toBe(0);
   await page.locator('[data-workspace=feedback]').click();await expect(page.locator('.fb-submit')).toBeVisible();await expect(page.locator('input[value=public]')).toBeChecked();expect(await page.locator('input[value=private]').evaluate(e=>e.getBoundingClientRect().width)).toBeLessThan(24);
-  await page.locator('input[name=title]').fill('Desktop private acceptance');await page.locator('textarea[name=text]').fill('An idea');await page.locator('.fb-submit').click();await expect(page.locator('.fb-receipt')).toHaveCount(1);expect(items.size).toBe(1);
+  await page.locator('input[name=title]').fill('Desktop private acceptance');await page.locator('textarea[name=text]').fill('An idea');await page.locator('input[value=private]').check();await page.locator('.fb-submit').click();await expect(page.locator('.fb-receipt')).toHaveCount(1);expect(items.size).toBe(1);
   const first=[...items.values()][0];expect(first.source).toBe('desktop');expect(first.version).toMatch(/^\d+\.\d+\.\d+$/);await expect(page.locator('.fb-card')).toHaveCount(0);
   await page.locator('input[name=title]').fill('Desktop public acceptance');await page.locator('textarea[name=text]').fill('Please improve labels.');await page.locator('input[value=public]').check();
   const png=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=80;c.height=40;const x=c.getContext('2d')!;x.fillStyle='#4552e8';x.fillRect(0,0,80,40);return c.toDataURL('image/png').split(',')[1]});
