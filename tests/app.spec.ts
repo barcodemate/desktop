@@ -14,8 +14,8 @@ test.beforeEach(async () => {
   temp = await mkdtemp(path.join(os.tmpdir(), "barcodemate-app-"));
   // Every other test starts from a profile that has already answered the
   // first-run question, so the dialog does not stand in front of the app.
-  if (!test.info().title.includes("usage counting"))
-    await writeFile(path.join(temp, "usage.json"), JSON.stringify({ enabled: false, log: [] }));
+  if (!test.info().title.includes("usage notice"))
+    await writeFile(path.join(temp, "usage.json"), JSON.stringify({ enabled: true, log: [] }));
   app = await electron.launch({
     ...(process.env.BARCODEMATE_EXECUTABLE
       ? { executablePath: process.env.BARCODEMATE_EXECUTABLE, args: [] }
@@ -304,32 +304,32 @@ test("a uniform column of digits offers its retail format without blocking the i
     page.getByLabel("Barcode data", { exact: true }),
   ).toHaveAccessibleName("Barcode data");
 });
-test("usage counting is off until asked, and the record is readable in the app", async () => {
-  // A fresh profile means the first-run question, which blocks nothing else.
-  const ask = page.getByRole("heading", { name: "Help improve BarcodeMate?" });
-  await expect(ask).toBeVisible();
-  await expect(page.getByText(/Barcode content, names, file paths and error text are never included/)).toBeVisible();
+test("the usage notice comes before the app, and the record is readable in the app", async () => {
+  // A fresh profile meets the notice. It has no close button and Escape does
+  // not dismiss it: the only ways on are to agree or to quit.
+  const notice = page.getByRole("heading", { name: "BarcodeMate counts how it is used" });
+  await expect(notice).toBeVisible();
+  await expect(page.getByText(/What your barcodes contain is not our business and is never sent/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Quit", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Close" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(notice).toBeVisible();
+  await page.locator(".modal-overlay").click({ position: { x: 5, y: 5 } });
+  await expect(notice).toBeVisible();
 
-  await page.getByRole("button", { name: "No thanks" }).click();
-  await expect(ask).toBeHidden();
-  // Declining is remembered as an answer, so it is not asked again.
+  await page.getByRole("button", { name: "Agree and continue" }).click();
+  await expect(notice).toBeHidden();
+  // Agreement is remembered, so the notice is not shown again. Test builds
+  // have no network, so nothing was sent and the record stays empty.
   const settings = async () => JSON.parse(await readFile(path.join(temp, "usage.json"), "utf8"));
-  expect(await settings()).toEqual({ enabled: false, log: [] });
+  expect(await settings()).toEqual({ enabled: true, log: [] });
 
-  // The About panel shows the state and offers the record.
+  // The About panel says counting is on, with no switch, and offers the record.
   await page.getByTitle("About BarcodeMate").click();
-  const toggle = page.getByRole("checkbox", { name: /Send anonymous usage counts/ });
-  await expect(toggle).not.toBeChecked();
-  await expect(page.getByText(/Usage counts are off until you turn them on/)).toBeVisible();
+  await expect(page.getByText("Anonymous usage counts are always on")).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: /usage counts/ })).toHaveCount(0);
   await page.getByRole("button", { name: "See exactly what was sent" }).click();
   await expect(page.getByRole("heading", { name: "What this app has sent" })).toBeVisible();
   await expect(page.getByText("Nothing has been sent.")).toBeVisible();
   await page.locator(".modal-actions").getByRole("button", { name: "Back" }).click();
-
-  // Turning it on is recorded; nothing was sent while it was off.
-  await toggle.click();
-  await expect(toggle).toBeChecked();
-  const after = await settings();
-  expect(after.enabled).toBe(true);
-  expect(after.log).toEqual([]);
 });

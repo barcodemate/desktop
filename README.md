@@ -23,7 +23,7 @@ Installers are not publisher-signed; Mac packages are not notarized. The operati
 - GS1 common-field, Wi-Fi, vCard and URL assistants. Raster logos on selected 2D formats and dot styling where supported.
 - Portable `.barcodemate` project files, local project library, recovery autosave and undo/redo.
 - Local image decoding via ZXing WASM in a worker; file, drop and paste input. Decoder supports fewer formats than generation.
-- 24 interface languages and light/dark themes. No telemetry, account or remote fonts. Barcode work stays local; optional household voice input sends audio and the current label list to the configured gateway. Feedback sends only the text and selected images you explicitly submit; choose public or private, and withdraw from the same device. Contact emails are never public.
+- 24 interface languages and light/dark themes. No account or remote fonts. Barcode work stays local. The app sends anonymous usage counts that cannot be switched off: that it started, which feature was opened, and whether a barcode was generated, printed or exported. It shows a notice saying so before it can be used, never sends barcode content or any identifier, and keeps a readable record of everything it sent under About. Optional household voice input sends audio and the current label list to the configured gateway. Feedback sends only the text and selected images you explicitly submit; choose public or private, and withdraw from the same device. Contact emails are never public.
 
 Generation is not registration of a product number. Design diagnostics are not an ISO/IEC quality grade. Use an actual printed sample and scanner before production.
 

@@ -1,11 +1,16 @@
 /**
- * Optional, opt-in usage counts.
+ * Anonymous usage counts.
  *
- * Nothing is sent until the person says yes, and what can be sent is fixed
- * here rather than decided by whatever calls track(): an event name and one
- * value from a closed list, two short strings, nothing else. Barcode content,
- * names, file paths, imported rows, error text, identifiers and timing never
- * enter a payload, because there is no field they could travel in.
+ * The app tells the person what it counts before it can be used, and sends
+ * nothing until they have agreed to that notice. There is no setting that
+ * keeps the app and switches counting off: the counts are how we learn that
+ * anyone uses it, and which parts.
+ *
+ * What can be sent is fixed here rather than decided by whatever calls
+ * track(): an event name and one value from a closed list, two short strings,
+ * nothing else. Barcode content, names, file paths, imported rows, error text,
+ * identifiers and timing never enter a payload, because there is no field
+ * they could travel in.
  *
  * Every accepted payload is also appended to a local log the person can read
  * in the app, so the claim above is checkable rather than merely stated.
@@ -18,6 +23,7 @@
 export const ENDPOINT = "https://barcodemate.com/api/usage";
 export const EVENTS = [
   "app_start",
+  "app_open",
   "app_generate",
   "app_import",
   "app_print",
@@ -32,12 +38,15 @@ const SOURCES = new Set(["csv", "paste", "library"]);
 const TARGETS = new Set(["zpl", "system", "pdf"]);
 const FILES = new Set(["png", "svg", "gif", "pdf", "zpl", "csv", "zip"]);
 const STEPS = new Set(["generate", "import", "print", "export"]);
+/** The parts of the app a person can open. Which one is in use is all app_open says. */
+export const FEATURES = new Set(["design", "batch", "labels", "library", "scan", "home", "warehouse", "retail", "feedback"]);
 
 /** The type a given event may carry. Anything else is refused before sending. */
 export function allowed(event: string, type: string, formats: ReadonlySet<string>): boolean {
   if (typeof event !== "string" || typeof type !== "string" || type.length > 40) return false;
   switch (event) {
     case "app_start": return VERSION.test(type);
+    case "app_open": return FEATURES.has(type);
     case "app_generate": return formats.has(type);
     case "app_import": return SOURCES.has(type);
     case "app_print": return TARGETS.has(type);
@@ -78,14 +87,16 @@ export class Usage {
   private async read() {
     try {
       const saved = await this.store.read("usage.json");
-      if (typeof saved?.enabled === "boolean") this.state = { decided: true, enabled: saved.enabled };
+      // Only an agreement counts as an answer. A "no" saved by a version that
+      // still offered one is treated as unanswered, so the notice is shown again.
+      if (saved?.enabled === true) this.state = { decided: true, enabled: true };
       if (Array.isArray(saved?.log)) {
         this.log = saved.log
           .filter((row: any) => typeof row?.at === "string" && typeof row?.event === "string" && typeof row?.type === "string")
           .slice(-200);
       }
     } catch {
-      /* A corrupt preference must not block startup, and must not imply consent. */
+      /* A corrupt preference must not imply agreement: the notice is shown again. */
     }
   }
   private persist() {
@@ -98,10 +109,10 @@ export class Usage {
     await this.load();
     return { ...this.state };
   }
-  /** Records the answer to the first-run question, and turns collection on or off later. */
-  async decide(enabled: boolean): Promise<State> {
+  /** Records that the person read the notice and agreed to it. */
+  async accept(): Promise<State> {
     await this.load();
-    this.state = { decided: true, enabled: !!enabled };
+    this.state = { decided: true, enabled: true };
     await this.persist();
     return { ...this.state };
   }
@@ -127,7 +138,7 @@ export class Usage {
       await this.send(body);
     } catch {
       // Statistics must never interrupt the work, and a failure is not retried:
-      // a queue that survives restarts would outlive the consent that allowed it.
+      // a queue would send later what the local record says was never sent.
       return false;
     }
     this.log.push({ at: this.now().toISOString(), event, type });

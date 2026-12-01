@@ -56,7 +56,7 @@ function safeHandler(name: string, callback: (...args: any[]) => unknown) {
     return callback(...args);
   });
 }
-// Opt-in usage counts. The catalogue supplies the only barcode ids that may
+// Anonymous usage counts. The catalogue supplies the only barcode ids that may
 // be sent, so a format that does not exist cannot be reported.
 let usage: Usage | undefined;
 const usageCounter = () =>
@@ -66,8 +66,8 @@ const usageCounter = () =>
       write: (name, data) => atomic(dataFile(name), data),
     },
     new Set(barcodeCatalog.map((type) => type.id)),
-    // Consent already defaults to off, so tests send nothing; this makes that
-    // a property of the build rather than of every test remembering to.
+    // Tests start from a profile that has agreed to the notice, so sending
+    // nothing has to be a property of the build, not of each test.
     testMode ? async () => { throw new Error("No network in tests"); } : post,
   ));
 // A version check against our own site, at most daily. It sends nothing
@@ -345,7 +345,7 @@ app.whenReady().then(async () => {
     await languageSaving;
   });
   safeHandler("usage:state", () => usageCounter().current());
-  safeHandler("usage:decide", (enabled: unknown) => usageCounter().decide(enabled === true));
+  safeHandler("usage:accept", () => usageCounter().accept());
   safeHandler("usage:track", (event: unknown, type: unknown) =>
     usageCounter().track(String(event), String(type)));
   safeHandler("usage:sent", () => usageCounter().sent());

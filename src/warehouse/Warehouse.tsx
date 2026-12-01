@@ -379,13 +379,19 @@ export function Warehouse({
       setBusy(false);
     }
   };
+  // Anonymous counts, in the desktop app only: that a step happened, never
+  // what was on the labels. The main process refuses anything off its list.
+  const count = (event: string, type: string) => {
+    void desktop?.usage.track(event, type).catch(() => {});
+  };
   const save = async (name: string, content: string, extension: string) => {
     if (desktop) {
-      await desktop.saveFile({
+      const saved = await desktop.saveFile({
         name,
         bytes: new TextEncoder().encode(content),
         extension,
       });
+      if (extension === "zpl") count(saved ? "app_export" : "app_cancel", saved ? "zpl" : "export");
       return;
     }
     const url = URL.createObjectURL(
@@ -408,15 +414,16 @@ export function Warehouse({
         scope === "one" ? sampleProject(project) : project,
       );
       try {
-        if (desktop)
-          await desktop.print({
+        if (desktop) {
+          const done = await desktop.print({
             html: output.html,
             width: output.paper.pageWidth,
             height: output.paper.pageHeight,
             pdf: false,
             name: filename,
           });
-        else {
+          count(done ? "app_print" : "app_cancel", done ? "system" : "print");
+        } else {
           check.contentWindow!.focus();
           check.contentWindow!.print();
         }
@@ -429,13 +436,14 @@ export function Warehouse({
     return run(async () => {
       const { frame: check, view: output } = await checkedDocument(project);
       try {
-        await desktop.print({
+        const done = await desktop.print({
           html: output.html,
           width: output.paper.pageWidth,
           height: output.paper.pageHeight,
           pdf: true,
           name: filename,
         });
+        count(done ? "app_print" : "app_cancel", done ? "pdf" : "print");
       } finally {
         check.remove();
       }

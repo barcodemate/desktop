@@ -20,6 +20,9 @@ test("only whitelisted event and type pairs can be sent", () => {
   assert.equal(allowed("app_start", "0.5.0", formats), true);
   assert.equal(allowed("app_start", "0.5", formats), false);
   assert.equal(allowed("app_start", "'; DROP", formats), false);
+  assert.equal(allowed("app_open", "warehouse", formats), true);
+  assert.equal(allowed("app_open", "retail", formats), true);
+  assert.equal(allowed("app_open", "My private project", formats), false);
   assert.equal(allowed("app_generate", "code128", formats), true);
   assert.equal(allowed("app_generate", "not-a-format", formats), false);
   assert.equal(allowed("app_import", "csv", formats), true);
@@ -36,20 +39,23 @@ test("only whitelisted event and type pairs can be sent", () => {
   // The set is closed: nothing outside it is a valid event at all. The count is
   // asserted so that growing it stays a deliberate, reviewed change.
   for (const event of EVENTS) assert.equal(typeof event, "string");
-  assert.equal(EVENTS.length, 7);
+  assert.equal(EVENTS.length, 8);
 });
 
-test("nothing is sent before consent, and consent is not implied by a corrupt file", async () => {
+test("nothing is sent before the notice is agreed to, and no file can imply agreement", async () => {
   const s = store(), r = recorder();
   const usage = new Usage(s, formats, r.send);
   assert.deepEqual(await usage.current(), { decided: false, enabled: false });
   assert.equal(await usage.track("app_start", "0.5.0"), false);
   assert.deepEqual(r.sent, []);
 
-  // A declined answer is remembered, and still sends nothing.
-  await usage.decide(false);
-  assert.deepEqual(await usage.current(), { decided: true, enabled: false });
-  assert.equal(await usage.track("app_start", "0.5.0"), false);
+  // A "no" saved by a version that still offered one is not an answer any
+  // more: the notice is shown again, and until then nothing is sent.
+  const declined = store();
+  await declined.write("usage.json", JSON.stringify({ enabled: false, log: [] }));
+  const old = new Usage(declined, formats, r.send);
+  assert.deepEqual(await old.current(), { decided: false, enabled: false });
+  assert.equal(await old.track("app_start", "0.5.0"), false);
   assert.deepEqual(r.sent, []);
 
   const broken = { read: async () => { throw new Error("corrupt"); }, write: async () => {} };
@@ -58,10 +64,10 @@ test("nothing is sent before consent, and consent is not implied by a corrupt fi
   assert.equal(await second.track("app_start", "0.5.0"), false);
 });
 
-test("after consent only permitted payloads leave, and each one is logged locally", async () => {
+test("after agreement only permitted payloads leave, and each one is logged locally", async () => {
   const s = store(), r = recorder();
   const usage = new Usage(s, formats, r.send, () => new Date("2026-10-10T08:00:00Z"));
-  await usage.decide(true);
+  await usage.accept();
   assert.equal(await usage.track("app_start", "0.5.0"), true);
   assert.equal(await usage.track("app_generate", "qrcode"), true);
   // Refused: not on the whitelist, so it never reaches the network.
@@ -76,12 +82,7 @@ test("after consent only permitted payloads leave, and each one is logged locall
   assert.equal(log[0].at, "2026-10-10T08:00:00.000Z");
   assert.equal(s.data().enabled, true);
 
-  // Turning it off stops sending immediately.
-  await usage.decide(false);
-  assert.equal(await usage.track("app_generate", "code128"), false);
-  assert.equal(r.sent.length, 2);
-  // The log can be cleared without affecting the setting.
-  await usage.decide(true);
+  // The local record can be cleared; counting itself has no off switch.
   await usage.forget();
   assert.deepEqual(await usage.sent(), []);
   assert.equal((await usage.current()).enabled, true);
@@ -90,7 +91,7 @@ test("after consent only permitted payloads leave, and each one is logged locall
 test("a failed send is not retried and never throws", async () => {
   const s = store();
   const usage = new Usage(s, formats, async () => { throw new Error("offline"); });
-  await usage.decide(true);
+  await usage.accept();
   assert.equal(await usage.track("app_start", "0.5.0"), false);
   // A failure leaves no local record either: nothing was sent.
   assert.deepEqual(await usage.sent(), []);
@@ -99,7 +100,7 @@ test("a failed send is not retried and never throws", async () => {
 test("a stored preference and log survive a restart, and the log stays bounded", async () => {
   const s = store(), r = recorder();
   const first = new Usage(s, formats, r.send);
-  await first.decide(true);
+  await first.accept();
   for (let i = 0; i < 250; i++) await first.track("app_generate", "code128");
   assert.equal((await first.sent()).length, 200);
 

@@ -15,7 +15,7 @@ contextBridge.exposeInMainWorld("desktop", {
     ipcRenderer.invoke("language:set", language),
   usage: {
     state: () => ipcRenderer.invoke("usage:state"),
-    decide: (enabled: boolean) => ipcRenderer.invoke("usage:decide", enabled),
+    accept: () => ipcRenderer.invoke("usage:accept"),
     track: (event: string, type: string) => ipcRenderer.invoke("usage:track", event, type),
     sent: () => ipcRenderer.invoke("usage:sent"),
     forget: () => ipcRenderer.invoke("usage:forget"),
