@@ -1,6 +1,6 @@
 // Code 128 symbol patterns (ISO/IEC 15417; also used by BWIPP).
 // ZPL invocation semantics: https://docs.zebra.com/us/en/printers/software/zpl-pg/c-zpl-zpl-commands/r-zpl-bc.html
-const patterns: string[] = [
+export const patterns: string[] = [
   "212222",
   "222122",
   "222221",

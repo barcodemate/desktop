@@ -170,6 +170,13 @@ export function standardQuiet(type: string): number {
   return entry?.twoDimensional ? (/qr/.test(type) ? 4 : 2) : 10;
 }
 
+/**
+ * Codes that are only ever square: one side sets their size. Data Matrix,
+ * PDF417 and the like also come in oblong forms, which keep width and height.
+ */
+const SQUARE = new Set(["qrcode", "swissqrcode", "gs1qrcode", "gs1dlqrcode", "hibcqrcode", "microqrcode", "azteccode", "azteccodecompact", "aztecrune", "hibcazteccode", "hanxin", "maxicode", "datamatrix", "gs1datamatrix", "hibcdatamatrix", "gs1dldatamatrix"]);
+export const squareCode = (type: string) => SQUARE.has(type);
+
 export class DesignError extends Error {
   constructor(
     readonly code:
@@ -699,4 +706,13 @@ export function resize(box: Box, handle: Handle, dx: number, dy: number, lines: 
   if (handle.includes("n")) top = Math.min(edge(top + dy, lines?.y, "y"), bottom - MIN_SIDE);
   if (handle.includes("s")) bottom = Math.max(edge(bottom + dy, lines?.y, "y"), top + MIN_SIDE);
   return { x: round(left), y: round(top), w: round(right - left), h: round(bottom - top), guides };
+}
+/** A square code stays square while a handle is pulled: the edge pulled sets the side, the opposite edge stays put. */
+export function resizeSquare(box: Box, handle: Handle, dx: number, dy: number, lines: { x: number[]; y: number[] } | null, reach: number): Moved {
+  const free = resize(box, handle, dx, dy, lines, reach);
+  const sideways = handle === "e" || handle === "w", upright = handle === "n" || handle === "s";
+  const side = sideways ? free.w : upright ? free.h : Math.max(free.w, free.h);
+  const x = handle.includes("w") ? box.x + box.w - side : handle.includes("e") ? box.x : box.x + (box.w - side) / 2;
+  const y = handle.includes("n") ? box.y + box.h - side : handle.includes("s") ? box.y : box.y + (box.h - side) / 2;
+  return { x: round(x), y: round(y), w: side, h: side, guides: sideways ? { x: free.guides.x } : upright ? { y: free.guides.y } : free.guides };
 }

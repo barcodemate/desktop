@@ -2,12 +2,14 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { parseTable } from "../core/batch";
 import { catalog } from "../core/model";
 import {
-  DASH, DPIS, DesignError, labelOnPaper, LIMITS, QUIET_MOST, dotsPerMm, fitBarcode, freeSpot, leastModule, fill, labelCount, labelDocument, monochrome, toneOf, CUT, TONES, move, newElement, newId, newLabel, printDpi, renderLabel, resize, restack, snapLines, standardQuiet, tableFrom, validateLabel,
+  DASH, DPIS, DesignError, labelOnPaper, LIMITS, dotsPerMm, fitBarcode, freeSpot, leastModule, fill, labelCount, labelDocument, monochrome, toneOf, CUT, TONES, move, newElement, newId, newLabel, printDpi, renderLabel, resize, resizeSquare, restack, snapLines, squareCode, standardQuiet, tableFrom, validateLabel,
   type BarcodeElement, type Dpi, type Element, type ImageElement, type Handle, type Issue, type Kind, type Label, type Rotation, type ShapeElement, type Stack, type TextElement,
 } from "./core";
 import { designText, type DesignKey } from "./i18n";
+import { inkPictures } from "./pictures";
 import { PrinterPanel } from "./PrinterPanel";
-import { bitmapZpl, labelDots, zplJobs } from "./zpl";
+import { labelDots, zplJobs } from "./zpl";
+import { nativeLabelZpl } from "./nativeZpl";
 
 const STORE = "barcodemate.design.v1";
 /** Set once someone has read why barcodes resize in steps and asked not to be told again. */
@@ -22,7 +24,8 @@ const COMMON = ["code128", "qrcode", "ean13", "upca", "datamatrix", "code39", "e
 // Layouts kept by name, beside the one being worked on. `current` is the kept layout the work came from.
 const LIBRARY = "barcodemate.design.library.v1";
 const LIBRARY_MOST = 50;
-interface Kept { id: string; name: string; label: Label }
+/** A kept layout; when and for which label stock it was saved, where known, lets other tools offer the latest fitting one. */
+interface Kept { id: string; name: string; label: Label; saved?: number; stock?: string }
 interface Library { current: string | null; items: Kept[] }
 function loadLibrary(): Library {
   try {
@@ -31,7 +34,11 @@ function loadLibrary(): Library {
       const items: Kept[] = [];
       for (const item of value.items.slice(0, LIBRARY_MOST)) {
         try {
-          if (typeof item.id === "string" && typeof item.name === "string") items.push({ id: item.id, name: item.name.slice(0, 120), label: validateLabel(item.label) });
+          if (typeof item.id === "string" && typeof item.name === "string") items.push({
+            id: item.id, name: item.name.slice(0, 120), label: validateLabel(item.label),
+            ...(Number.isFinite(item.saved) ? { saved: item.saved } : {}),
+            ...(typeof item.stock === "string" ? { stock: item.stock.slice(0, 80) } : {}),
+          });
         } catch { /* One unreadable layout does not take the others with it. */ }
       }
       return { current: items.some((item) => item.id === value.current) ? value.current : null, items };
@@ -79,69 +86,11 @@ async function readPicture(file: File): Promise<{ src: string; ratio: number }> 
   return { src, ratio: canvas.width / canvas.height };
 }
 
-/**
- * Each picture as the printer will lay it down: black or white, one pixel per dot.
- * The preview, the files and the print job all use these, so what is seen is what prints.
- */
-const dotted = new Map<string, Promise<string>>();
-function inkPicture(element: ImageElement, dpi: Dpi): Promise<string> {
-  const turned = element.rotation === 90 || element.rotation === 270, dots = dotsPerMm(dpi);
-  const width = Math.max(1, Math.round((turned ? element.h : element.w) * dots)), height = Math.max(1, Math.round((turned ? element.w : element.h) * dots));
-  const tone = toneOf(element), cut = element.cut ?? CUT.usual;
-  const key = [width, height, tone, tone === "threshold" ? cut : "", element.src].join("|");
-  let made = dotted.get(key);
-  if (!made) {
-    made = (async () => {
-      const image = new Image();
-      await new Promise<void>((resolve, reject) => {
-        image.onload = () => resolve();
-        image.onerror = () => reject(Error("image"));
-        image.src = element.src;
-      });
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const context = canvas.getContext("2d", { willReadFrequently: true })!;
-      context.fillStyle = "#fff";
-      context.fillRect(0, 0, width, height);
-      context.imageSmoothingQuality = "high";
-      // Fitted inside its box and centred, as the picture itself is drawn.
-      const scale = Math.min(width / image.naturalWidth, height / image.naturalHeight);
-      const w = image.naturalWidth * scale, h = image.naturalHeight * scale;
-      context.drawImage(image, (width - w) / 2, (height - h) / 2, w, h);
-      const pixels = context.getImageData(0, 0, width, height);
-      // An enlarged picture has wider soft edges, so the clean cut around lettering reaches further.
-      const ink = monochrome(pixels.data, width, height, tone as "dither" | "threshold", cut, Math.min(12, Math.max(2, Math.ceil(scale * 2))));
-      for (let i = 0; i < ink.length; i++) {
-        const value = ink[i] ? 0 : 255;
-        pixels.data[i * 4] = pixels.data[i * 4 + 1] = pixels.data[i * 4 + 2] = value;
-        pixels.data[i * 4 + 3] = 255;
-      }
-      context.putImageData(pixels, 0, 0);
-      return canvas.toDataURL("image/png");
-    })();
-    if (dotted.size > 200) dotted.clear();
-    dotted.set(key, made);
-    made.catch(() => dotted.delete(key));
-  }
-  return made;
-}
-async function inkPictures(label: Label): Promise<Record<string, string>> {
-  const out: Record<string, string> = {};
-  await Promise.all(label.elements.map(async (element) => {
-    if (element.kind !== "image" || toneOf(element) === "original") return;
-    try {
-      out[element.id] = await inkPicture(element, label.dpi);
-    } catch { /* A picture that cannot be read is drawn as it is. */ }
-  }));
-  return out;
-}
-
-export function Designer({ language }: { language: string }) {
+export function Designer({ language, initialLabel, initialRow = 0, initialKept, stock, onApply, lockPaperSize = false, lockResolution = false }: { language: string; initialLabel?: Label; initialRow?: number; initialKept?: string; stock?: string; onApply?: (label: Label) => void; lockPaperSize?: boolean; lockResolution?: boolean }) {
   const t = (key: DesignKey, detail = "", limit = "") => designText(language, key, detail, limit);
-  const [label, setLabel] = useState<Label>(load);
+  const [label, setLabel] = useState<Label>(() => initialLabel ?? load());
   const [selected, setSelected] = useState<string | null>(null);
-  const [row, setRow] = useState(0);
+  const [row, setRow] = useState(initialRow);
   const [notice, setNotice] = useState("");
   const [stored, setStored] = useState(false);
   const [guides, setGuides] = useState<{ x?: number; y?: number }>({});
@@ -189,7 +138,7 @@ export function Designer({ language }: { language: string }) {
   };
   const change = (next: Label) => {
     remember();
-    setLabel(next);
+    setLabel({ ...next, ...(lockPaperSize && initialLabel ? { width: initialLabel.width, height: initialLabel.height } : {}), ...(lockResolution && initialLabel ? { dpi: initialLabel.dpi } : {}) });
     setNotice("");
   };
   const step = (from: React.RefObject<Label[]>, to: React.RefObject<Label[]>) => {
@@ -203,16 +152,44 @@ export function Designer({ language }: { language: string }) {
   const explain = (error: unknown) =>
     setNotice(error instanceof DesignError ? t(error.code) : error instanceof Error ? error.message : String(error));
 
-  const [library, setLibrary] = useState<Library>(loadLibrary);
-  const [ask, setAsk] = useState<{ kind: "switch"; to: string } | { kind: "delete" } | { kind: "name"; copy: boolean; then?: string } | null>(null);
+  // Handed a label, the designer shows it; it is a kept layout only when the tool says which one it came from.
+  const [library, setLibrary] = useState<Library>(() => {
+    const value = loadLibrary();
+    return initialLabel ? { ...value, current: initialKept && value.items.some((item) => item.id === initialKept) ? initialKept : null } : value;
+  });
+  const [ask, setAsk] = useState<{ kind: "switch"; to: string } | { kind: "delete" } | { kind: "name"; copy: boolean; then?: string; apply?: boolean } | null>(null);
   const [naming, setNaming] = useState("");
   /** A new entry in the list is named by the person saving it, not by whatever the label happened to be called. */
-  const askName = (copy: boolean, then?: string) => {
+  const askName = (copy: boolean, then?: string, apply = false) => {
     setNaming(label.name);
-    setAsk({ kind: "name", copy, then });
+    setAsk({ kind: "name", copy, then, apply });
+  };
+  /** Nothing changed: the template goes back as it is, under the name it already has, without saving anything. */
+  const applyUnchanged = () => {
+    try { onApply?.(validateLabel({ ...label, name: kept?.name ?? label.name, rows: [] })); } catch (error) { explain(error); }
+  };
+  /** Save under the chosen name, then hand the saved template back to the tool that opened the designer. */
+  const applyAs = (name: string) => {
+    try {
+      // Under its own name it updates the template it came from; under a new name it is a new template.
+      const next = keep(!!kept && name.trim() !== kept.name, name);
+      if (!next) return false;
+      onApply?.(validateLabel({ ...label, name: next.items.find((item) => item.id === next.current)!.name, rows: [] }));
+      return true;
+    } catch (error) {
+      explain(error);
+      return false;
+    }
   };
   const kept = library.items.find((item) => item.id === library.current);
-  const modified = useMemo(() => !kept || !same(label, kept.label), [label, kept]);
+  // Opened from the batch tool, the rows are the batch's own data and the name is asked for on saving:
+  // only the design itself counts as a change, measured against the chosen template, or else against
+  // the label as it was handed over.
+  const design = (value: Label): Label => (onApply ? { ...value, name: "", columns: [], rows: [] } : value);
+  const modified = useMemo(() => {
+    const base = kept?.label ?? (onApply ? initialLabel : undefined);
+    return !base || !same(design(label), design(base));
+  }, [label, kept]);
   const storeLibrary = (next: Library) => {
     try {
       localStorage.setItem(LIBRARY, JSON.stringify(next));
@@ -237,10 +214,11 @@ export function Designer({ language }: { language: string }) {
       return null;
     }
     const name = freeName(wanted, id);
-    const saved = validateLabel({ ...label, name });
+    const saved = validateLabel({ ...label, name, ...(onApply ? { rows: [] } : {}) });
+    const stamp = { saved: Date.now(), ...(stock ? { stock } : {}) };
     const items = library.items.some((item) => item.id === id)
-      ? library.items.map((item) => (item.id === id ? { id, name, label: saved } : item))
-      : [...library.items, { id, name, label: saved }];
+      ? library.items.map((item) => (item.id === id ? { ...item, id, name, label: saved, ...stamp } : item))
+      : [...library.items, { id, name, label: saved, ...stamp }];
     const next = { current: id, items };
     if (!storeLibrary(next)) return null;
     if (name !== label.name) setLabel({ ...label, name });
@@ -291,9 +269,10 @@ export function Designer({ language }: { language: string }) {
     undo.current = [];
     redo.current = [];
     setHistory({ undo: 0, redo: 0 });
-    setLabel(item.label);
+    setLabel(initialLabel ? { ...item.label, columns: initialLabel.columns, rows: initialLabel.rows, ...(lockPaperSize ? { width: initialLabel.width, height: initialLabel.height } : {}), ...(lockResolution ? { dpi: initialLabel.dpi } : {}) } : item.label);
     setSelected(null);
-    setRow(0);
+    // The batch's data stays as it is, and so does the record being looked at.
+    if (!initialLabel) setRow(0);
     setNotice("");
     setAsk(null);
     setCustomSize(!SIZES.some(([w, h]) => w === item.label.width && h === item.label.height));
@@ -308,6 +287,7 @@ export function Designer({ language }: { language: string }) {
   const detach = () => { if (library.current) storeLibrary({ ...library, current: null }); setAsk(null); };
 
   useEffect(() => {
+    if (onApply) return;
     try {
       localStorage.setItem(STORE, JSON.stringify(label));
       setStored(true);
@@ -353,15 +333,22 @@ export function Designer({ language }: { language: string }) {
     if (record) change(next);
     else setLabel(next);
   };
-  const add = (kind: Kind | "qr" | "dashed", image?: { src: string; ratio: number }) => {
+  const add = (kind: Kind | "qr" | "dashed", image?: { src: string; ratio: number }, format?: string) => {
     if (label.elements.length >= LIMITS.elements) return explain(new DesignError("tooManyElements"));
     let element = newElement(label, kind === "qr" ? "barcode" : kind === "dashed" ? "line" : kind, image?.src);
     // The usual tear-off or cut line: dashes of two millimetres, a little apart.
     if (kind === "dashed") element = { ...(element as ShapeElement), dash: { length: 2, gap: 1.5, round: false } };
     if (kind === "qr") {
-      // Square, and large enough on any label to scan from a phone.
+      // Square, and large enough on any label to scan from a phone; an oblong 2D code (PDF417 and the like) gets the room of a barcode.
+      const type = catalog.find((entry) => entry.id === (format ?? "qrcode"))!;
       const side = Math.round(Math.min(label.width, label.height) * 0.45);
-      element = { ...(element as BarcodeElement), type: "qrcode", data: "https://barcodemate.com/", showText: false, w: side, h: side, ...freeSpot(label, side, side) };
+      const data = type.id === "qrcode" ? "https://barcodemate.com/" : type.sample;
+      element = squareCode(type.id)
+        ? { ...(element as BarcodeElement), type: type.id, data, showText: false, w: side, h: side, ...freeSpot(label, side, side) }
+        : { ...(element as BarcodeElement), type: type.id, data, showText: false };
+    } else if (kind === "barcode" && format) {
+      const type = catalog.find((entry) => entry.id === format)!;
+      element = { ...(element as BarcodeElement), type: type.id, data: type.sample };
     }
     if (image) {
       const w = Math.min(label.width * 0.4, label.height * 0.6 * image.ratio);
@@ -442,7 +429,8 @@ export function Designer({ language }: { language: string }) {
       if (active.handle && active.box.kind === "barcode") explainSteps(active.box.type);
     }
     const lines = event.altKey ? null : active.lines, reach = 6 / scale;
-    const next = active.handle ? resize(active.box, active.handle, dx, dy, lines, reach) : move(active.box, dx, dy, lines, reach);
+    const square = active.box.kind === "barcode" && squareCode(active.box.type);
+    const next = active.handle ? (square ? resizeSquare : resize)(active.box, active.handle, dx, dy, lines, reach) : move(active.box, dx, dy, lines, reach);
     setGuides(next.guides);
     update(active.id, { x: next.x, y: next.y, w: next.w, h: next.h }, false);
   };
@@ -532,8 +520,11 @@ export function Designer({ language }: { language: string }) {
     for (let index = only ?? 0; index < (only === undefined ? labelCount(label) : only + 1); index++) {
       const drawn = renderLabel(label, index, pictures);
       if (drawn.issues.some((issue) => issue.code === "tooSmall" || issue.code === "encode")) throw notice(t("sendBlocked", String(index + 1)));
-      const canvas = await rasterize(drawn.svg);
-      labels.push(bitmapZpl(canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height, label.dpi));
+      // As the warehouse page sends it: barcodes as the printer's own fields, the rest as small graphics.
+      labels.push(await nativeLabelZpl(label, index, pictures, async (svg) => {
+        const canvas = await rasterize(svg);
+        return canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
+      }));
     }
     try {
       return zplJobs(labels);
@@ -593,6 +584,214 @@ export function Designer({ language }: { language: string }) {
             </div>
   );
 
+  // Each kind of element has its own settings panel, in the order that suits
+  // it; they share only the small groups below, never one panel full of
+  // conditions. A barcode's panel follows its format: a two-dimensional
+  // format gets the 2D code panel.
+  const round1 = (n: number) => Math.round(n * 10) / 10;
+  type Panel = "barcode" | "matrix" | "text" | "image" | "shape";
+  const panelOf = (element: Element): Panel =>
+    element.kind === "barcode" ? (catalog.find((type) => type.id === element.type)?.twoDimensional ? "matrix" : "barcode")
+      : element.kind === "rect" || element.kind === "line" ? "shape" : element.kind;
+  const group = (title: DesignKey, testid: string, children: React.ReactNode) => (
+    <fieldset className="ds-group" data-testid={testid}>
+      <legend>{t(title)}</legend>
+      {children}
+    </fieldset>
+  );
+  const resized = (element: Element) => {
+    if (element.kind === "barcode") explainSteps(element.type);
+  };
+  // The barcode's actual drawing: the code itself, and with its blank margin, as it sits in its box.
+  const fittedSize = (element: BarcodeElement) => {
+    try {
+      const turned = element.rotation === 90 || element.rotation === 270;
+      const drawn = fitBarcode(element, fill(element.data, label, shown), printDpi(label.dpi), turned ? element.h : element.w, turned ? element.w : element.h);
+      if (drawn === "tooSmall") return "—";
+      const matrix = catalog.find((type) => type.id === element.type)?.twoDimensional ?? false;
+      const margin = (element.quiet ?? standardQuiet(element.type)) * drawn.module;
+      const size = (w: number, h: number) => (turned ? [h, w] : [w, h]).map((n) => n.toFixed(2)).join(" × ") + " mm";
+      return t("drawnSize", size(drawn.width - 2 * margin, drawn.height - (matrix ? 2 * margin : 0)), size(drawn.width, drawn.height));
+    } catch {
+      return "—";
+    }
+  };
+  const sizeGroup = (element: Element, extra?: React.ReactNode) => group("groupSize", "design-size-group", <>
+    {element.kind === "barcode" && squareCode(element.type) ? (
+      <div className="ds-two">
+        <label>{t("side")}{number(Math.min(element.w, element.h), (side) => { update(element.id, { w: side, h: side }); resized(element); }, 2, 500)}</label>
+      </div>
+    ) : <div className="ds-two">
+      <label>{t("w")}{number(element.w, (w) => { update(element.id, { w }); resized(element); }, 2, 500)}</label>
+      <label>{t("h")}{number(element.h, (h) => { update(element.id, { h }); resized(element); }, 2, 500)}</label>
+    </div>}
+    {extra}
+  </>);
+  const positionGroup = (element: Element) => group("groupPosition", "design-position-group", <>
+    <div className="ds-two">
+      <label>{t("x")}{number(element.x, (x) => update(element.id, { x }), -500, 1000)}</label>
+      <label>{t("y")}{number(element.y, (y) => update(element.id, { y }), -500, 1000)}</label>
+    </div>
+    <label>{t("rotation")}
+      <select value={element.rotation} data-testid="design-rotation" onChange={(event) => {
+        const rotation = Number(event.target.value) as Rotation;
+        // A quarter turn swaps the box's sides about its middle, so the element keeps its own shape.
+        const swap = rotation % 180 !== element.rotation % 180;
+        update(element.id, swap ? { rotation, w: element.h, h: element.w, x: Math.round((element.x + (element.w - element.h) / 2) * 10) / 10, y: Math.round((element.y + (element.h - element.w) / 2) * 10) / 10 } : { rotation });
+      }}>
+        {[0, 90, 180, 270].map((angle) => <option key={angle} value={angle}>{angle}°</option>)}
+      </select>
+    </label>
+  </>);
+  const quietGroup = (element: BarcodeElement, matrix: boolean) => group("groupQuiet", "design-quiet-group", <>
+    {/* The reset sits beside the name and is always there, so nothing appears or moves when the number changes. */}
+    <div className="ds-named" data-testid="design-quiet">
+      <div className="ds-name-row">
+        <label htmlFor="ds-quiet">{t(matrix ? "quietMatrix" : "quiet")}</label>
+        <button className="ds-text-button" disabled={element.quiet === undefined} data-testid="design-quiet-reset"
+          onClick={() => update(element.id, { quiet: undefined } as Partial<BarcodeElement>)}>{t("quietReset")}</button>
+      </div>
+      {/* More than the standard margin would only shrink the code inside the same box, which the size already does. */}
+      <input id="ds-quiet" type="number" inputMode="numeric" min={0} max={standardQuiet(element.type)} step={1} value={element.quiet ?? standardQuiet(element.type)}
+        onChange={(event) => {
+          const next = Number(event.target.value);
+          if (event.target.value !== "" && Number.isInteger(next) && next >= 0 && next <= standardQuiet(element.type))
+            update(element.id, { quiet: next === standardQuiet(element.type) ? undefined : next } as Partial<BarcodeElement>);
+        }} />
+    </div>
+    <p className="hm-hint" data-testid="design-quiet-help">{t(matrix ? "quietHintMatrix" : "quietHint", String(standardQuiet(element.type)))}</p>
+    {element.quiet !== undefined && element.quiet < standardQuiet(element.type) && (
+      <p className="hm-hint ds-caution" data-testid="design-quiet-low">{t("quietLow", String(standardQuiet(element.type)))}</p>
+    )}
+  </>);
+  const columnChips = () => label.columns.length > 0 && (
+    <div className="hm-chips ds-columns" aria-label={t("insert")}>
+      <span>{t("insert")}</span>
+      {label.columns.map((column) => <button key={column} data-column={column} onClick={() => insertColumn(column)}>{`\${${column}}`}</button>)}
+    </div>
+  );
+  const closing = (element: Element) => <>
+    {issueFor(element.id) && <p className="hm-status ds-issue" role="status">{message(issueFor(element.id)!)}</p>}
+    <div className="hm-row ds-buttons">
+      <button onClick={() => stack(element.id, "front")} disabled={label.elements.at(-1)?.id === element.id} data-testid="design-front">{t("front")}</button>
+      <button onClick={() => stack(element.id, "forward")} disabled={label.elements.at(-1)?.id === element.id} data-testid="design-forward">{t("forward")}</button>
+      <button onClick={() => stack(element.id, "backward")} disabled={label.elements[0]?.id === element.id} data-testid="design-backward">{t("backward")}</button>
+      <button onClick={() => stack(element.id, "back")} disabled={label.elements[0]?.id === element.id} data-testid="design-back">{t("back")}</button>
+      <button onClick={() => duplicate(element)} data-testid="design-duplicate">{t("duplicate")}</button>
+      <button onClick={() => remove(element.id)} data-testid="design-remove">{t("remove")}</button>
+    </div>
+  </>;
+  const formatAndContent = (element: BarcodeElement) => <>
+    <label>{t("format")}
+      <select value={element.type} data-testid="design-format" onChange={(event) => {
+        const type = catalog.find((entry) => entry.id === event.target.value)!;
+        // Content made for one format rarely suits another; start from that format's own example.
+        const side = Math.min(element.w, element.h);
+        // A square code in an oblong box would only leave blank box beside it: square it about its middle.
+        const squared = squareCode(type.id) && element.w !== element.h ? { w: side, h: side, x: round1(element.x + (element.w - side) / 2), y: round1(element.y + (element.h - side) / 2) } : {};
+        update(element.id, { type: type.id, data: /\{[^{}]+\}/.test(element.data) ? element.data : type.sample, quiet: undefined, ...squared } as Partial<BarcodeElement>);
+      }}>
+        {types.map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}
+      </select>
+    </label>
+    <label>{t("content")}
+      <input value={element.data} maxLength={LIMITS.text} data-testid="design-data" onChange={(event) => update(element.id, { data: event.target.value })} />
+    </label>
+    {columnChips()}
+  </>;
+  const codeSize = (element: BarcodeElement, matrix: boolean) => sizeGroup(element, <>
+    <p className="hm-hint" data-testid="design-box">{t("boxHint", fittedSize(element))}</p>
+    <p className="hm-hint" data-testid="design-module">{t(matrix ? "moduleMatrix" : "module")}: {fittedModule(element)}</p>
+  </>);
+
+  const barcodePanel = (element: BarcodeElement) => <>
+    {formatAndContent(element)}
+    <label className="hm-check"><input type="checkbox" checked={element.showText} onChange={(event) => update(element.id, { showText: event.target.checked })} />{t("showText")}</label>
+    {codeSize(element, false)}
+    {positionGroup(element)}
+    {quietGroup(element, false)}
+    {closing(element)}
+  </>;
+  const matrixPanel = (element: BarcodeElement) => {
+    // Data Matrix and the like share the 2D panel; only their module wording differs.
+    const squares = leastModule(element.type).code === "fineModule";
+    return <>
+      {formatAndContent(element)}
+      {codeSize(element, squares)}
+      {positionGroup(element)}
+      {quietGroup(element, squares)}
+      {closing(element)}
+    </>;
+  };
+  const textPanel = (element: TextElement) => <>
+    <label>{t("content")}
+      <textarea rows={3} value={element.text} maxLength={LIMITS.text} data-testid="design-text" onChange={(event) => update(element.id, { text: event.target.value })} />
+    </label>
+    {columnChips()}
+    <div className="ds-four">
+      <label>{t("fontSize")}{number(element.size, (next) => update(element.id, { size: next } as Partial<TextElement>), 4, 200, 1)}</label>
+      <label>{t("align")}
+        <select value={element.align} onChange={(event) => update(element.id, { align: event.target.value } as Partial<TextElement>)}>
+          <option value="left">{t("left")}</option><option value="center">{t("center")}</option><option value="right">{t("right")}</option>
+        </select>
+      </label>
+      <label>{t("color")}<input type="color" value={element.color} onChange={(event) => update(element.id, { color: event.target.value } as Partial<TextElement>)} /></label>
+      <label className="hm-check"><input type="checkbox" checked={element.bold} onChange={(event) => update(element.id, { bold: event.target.checked } as Partial<TextElement>)} />{t("bold")}</label>
+    </div>
+    {sizeGroup(element)}
+    {positionGroup(element)}
+    {closing(element)}
+  </>;
+  const imagePanel = (element: ImageElement) => <>
+    <label>{t("tone")}
+      <select value={toneOf(element)} data-testid="design-tone" onChange={(event) => update(element.id, { tone: event.target.value as ImageElement["tone"] } as Partial<ImageElement>)}>
+        {TONES.map((tone) => <option key={tone} value={tone}>{t(`tone_${tone}` as DesignKey)}</option>)}
+      </select>
+    </label>
+    {toneOf(element) === "threshold" && (
+      <label>{t("cut")} <output>{element.cut ?? CUT.usual}</output>
+        <input type="range" min={CUT.low} max={CUT.high} value={element.cut ?? CUT.usual} data-testid="design-cut"
+          onChange={(event) => update(element.id, { cut: Number(event.target.value) } as Partial<ImageElement>)} />
+      </label>
+    )}
+    <p className="hm-hint">{t(`toneHelp_${toneOf(element)}` as DesignKey)}</p>
+    <button onClick={() => { replacing.current = element.id; picture.current?.click(); }}>{t("replace")}</button>
+    {sizeGroup(element)}
+    {positionGroup(element)}
+    {closing(element)}
+  </>;
+  const shapePanel = (element: ShapeElement) => <>
+    <div className="ds-four">
+      <label>{t("stroke")}{number(element.stroke, (stroke) => update(element.id, { stroke } as Partial<ShapeElement>), 0.05, 20, 0.1)}</label>
+      <label>{t("color")}<input type="color" value={element.color} onChange={(event) => update(element.id, { color: event.target.value } as Partial<ShapeElement>)} /></label>
+      <label>{t("lineStyle")}
+        <select value={element.dash ? "dashed" : "solid"} data-testid="design-line-style" onChange={(event) =>
+          update(element.id, { dash: event.target.value === "dashed" ? { length: 2, gap: 1.5, round: false } : undefined } as Partial<ShapeElement>)}>
+          <option value="solid">{t("solid")}</option><option value="dashed">{t("dashed")}</option>
+        </select>
+      </label>
+    </div>
+    {element.dash && (
+      <div className="ds-four" data-testid="design-dash">
+        <label>{t("dashLength")}{number(element.dash.length, (length) => update(element.id, { dash: { ...element.dash!, length } } as Partial<ShapeElement>), DASH.length[0], DASH.length[1], 0.5)}</label>
+        <label>{t("dashGap")}{number(element.dash.gap, (gap) => update(element.id, { dash: { ...element.dash!, gap } } as Partial<ShapeElement>), DASH.gap[0], DASH.gap[1], 0.5)}</label>
+        <label className="hm-check"><input type="checkbox" checked={element.dash.round} onChange={(event) => update(element.id, { dash: { ...element.dash!, round: event.target.checked } } as Partial<ShapeElement>)} />{t("roundEnds")}</label>
+      </div>
+    )}
+    {sizeGroup(element)}
+    {positionGroup(element)}
+    {closing(element)}
+  </>;
+  const settingsPanel = (element: Element) => {
+    switch (panelOf(element)) {
+      case "barcode": return barcodePanel(element as BarcodeElement);
+      case "matrix": return matrixPanel(element as BarcodeElement);
+      case "text": return textPanel(element as TextElement);
+      case "image": return imagePanel(element as ImageElement);
+      case "shape": return shapePanel(element as ShapeElement);
+    }
+  };
+
   return (
     <div className="hm-root ds-root" onKeyDown={shortcuts} onCopy={(event) => copyOut(event, false)} onCut={(event) => copyOut(event, true)} onPaste={(event) => void pasteIn(event)}>
       <div className="hm-heading">
@@ -614,6 +813,10 @@ export function Designer({ language }: { language: string }) {
             <form className="ds-ask" data-testid="design-name-ask" onSubmit={(event) => {
               event.preventDefault();
               if (!naming.trim()) return;
+              if (ask.apply) {
+                if (applyAs(naming)) setAsk(null);
+                return;
+              }
               const next = keep(ask.copy, naming);
               if (!next) return;
               if (ask.then) openKept(ask.then, next);
@@ -629,7 +832,7 @@ export function Designer({ language }: { language: string }) {
                   }}
                   onChange={(event) => setNaming(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") setAsk(null); }} />
               </label>
-              <button type="submit" className="hm-primary" disabled={!naming.trim()} data-testid="design-name-save">{t("keep")}</button>
+              <button type="submit" className="hm-primary" disabled={!naming.trim()} data-testid="design-name-save">{ask.apply ? t("applySave") : t("keep")}</button>
               <button type="button" data-testid="design-name-cancel" onClick={() => setAsk(null)}>{t("cancel")}</button>
             </form>
           )}
@@ -653,6 +856,10 @@ export function Designer({ language }: { language: string }) {
           <p>{t("description")}</p>
         </div>
         <div className="hm-actions">
+          {/* Applying saves a template, so it is named first; the paper it was made for is already filled in. */}
+          {/* Unchanged, the template simply goes back; changed, it is named and kept first. */}
+          {onApply && <button className="hm-primary" data-testid="design-apply-batch" data-modified={modified}
+            onClick={() => (modified ? askName(false, undefined, true) : applyUnchanged())}>{t(modified ? "applySave" : "applyOnly")}</button>}
           <span className="hm-autosave">{stored ? t("saved") : ""}</span>
           <button disabled={!history.undo} onClick={() => step(undo, redo)} data-testid="design-undo">{t("undo")}</button>
           <button disabled={!history.redo} onClick={() => step(redo, undo)} data-testid="design-redo">{t("redo")}</button>
@@ -702,7 +909,15 @@ export function Designer({ language }: { language: string }) {
         <section className="hm-panel ds-stage-panel" aria-label={t("stage")}>
           <div className="ds-toolbar" role="toolbar" aria-label={t("add")}>
             <span>{t("add")}</span>
-            {(["barcode", "qr", "text", "image", "rect", "line", "dashed"] as const).map((kind) => (
+            {/* Barcodes and 2D codes are added by format, chosen from a list; the most used come first. */}
+            {(["barcode", "qr"] as const).map((kind) => (
+              <select key={kind} className="ds-add-select" data-add={kind} aria-label={t(kind)} value=""
+                onChange={(event) => { if (event.target.value) add(kind, undefined, event.target.value); }}>
+                <option value="" disabled hidden>{t(kind)} ▾</option>
+                {types.filter((type) => !!type.twoDimensional === (kind === "qr")).map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}
+              </select>
+            ))}
+            {(["text", "image", "rect", "line", "dashed"] as const).map((kind) => (
               <button key={kind} data-add={kind} onClick={() => (kind === "image" ? picture.current?.click() : add(kind))}>{t(kind)}</button>
             ))}
           </div>
@@ -774,128 +989,8 @@ export function Designer({ language }: { language: string }) {
             {!current && <p className="hm-hint">{t("nothing")}</p>}
             {current && <p className="ds-which" data-testid="design-which">{describe(current, label.elements.indexOf(current))}</p>}
             {current && (
-              <div className="ds-fields">
-                <div className="ds-four">
-                  <label>{t("x")}{number(current.x, (x) => update(current.id, { x }), -500, 1000)}</label>
-                  <label>{t("y")}{number(current.y, (y) => update(current.id, { y }), -500, 1000)}</label>
-                  <label>{t("w")}{number(current.w, (w) => { update(current.id, { w }); if (current.kind === "barcode") explainSteps(current.type); }, 2, 500)}</label>
-                  <label>{t("h")}{number(current.h, (h) => { update(current.id, { h }); if (current.kind === "barcode") explainSteps(current.type); }, 2, 500)}</label>
-                </div>
-                {current.kind === "barcode" && (
-                  <>
-                    <label>{t("format")}
-                      <select value={current.type} data-testid="design-format" onChange={(event) => {
-                        const type = catalog.find((entry) => entry.id === event.target.value)!;
-                        // Content made for one format rarely suits another; start from that format's own example.
-                        update(current.id, { type: type.id, data: /\{[^{}]+\}/.test(current.data) ? current.data : type.sample, quiet: undefined } as Partial<BarcodeElement>);
-                      }}>
-                        {types.map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}
-                      </select>
-                    </label>
-                    <label>{t("content")}
-                      <input value={current.data} maxLength={LIMITS.text} data-testid="design-data" onChange={(event) => update(current.id, { data: event.target.value })} />
-                    </label>
-                    {!catalog.find((type) => type.id === current.type)?.twoDimensional && (
-                      <label className="hm-check"><input type="checkbox" checked={current.showText} onChange={(event) => update(current.id, { showText: event.target.checked })} />{t("showText")}</label>
-                    )}
-                    {/* The reset sits beside the name and is always there, so nothing appears or moves when the number changes. */}
-                    <div className="ds-named" data-testid="design-quiet">
-                      <div className="ds-name-row">
-                        <label htmlFor="ds-quiet">{t(leastModule(current.type).code === "fineModule" ? "quietMatrix" : "quiet")}</label>
-                        <button className="ds-text-button" disabled={current.quiet === undefined} data-testid="design-quiet-reset"
-                          onClick={() => update(current.id, { quiet: undefined } as Partial<BarcodeElement>)}>{t("quietReset")}</button>
-                      </div>
-                      <input id="ds-quiet" type="number" inputMode="numeric" min={0} max={QUIET_MOST} step={1} value={current.quiet ?? standardQuiet(current.type)}
-                        onChange={(event) => {
-                          const next = Number(event.target.value);
-                          if (event.target.value !== "" && Number.isInteger(next) && next >= 0 && next <= QUIET_MOST)
-                            update(current.id, { quiet: next === standardQuiet(current.type) ? undefined : next } as Partial<BarcodeElement>);
-                        }} />
-                    </div>
-                    {current.quiet !== undefined && current.quiet < standardQuiet(current.type) && (
-                      <p className="hm-hint ds-caution" data-testid="design-quiet-low">{t("quietLow", String(standardQuiet(current.type)))}</p>
-                    )}
-                    <p className="hm-hint" data-testid="design-module">{t(leastModule(current.type).code === "fineModule" ? "moduleMatrix" : "module")}: {fittedModule(current)}</p>
-                  </>
-                )}
-                {current.kind === "text" && (
-                  <>
-                    <label>{t("content")}
-                      <textarea rows={3} value={current.text} maxLength={LIMITS.text} data-testid="design-text" onChange={(event) => update(current.id, { text: event.target.value })} />
-                    </label>
-                    <div className="ds-four">
-                      <label>{t("fontSize")}{number(current.size, (next) => update(current.id, { size: next } as Partial<TextElement>), 4, 200, 1)}</label>
-                      <label>{t("align")}
-                        <select value={current.align} onChange={(event) => update(current.id, { align: event.target.value } as Partial<TextElement>)}>
-                          <option value="left">{t("left")}</option><option value="center">{t("center")}</option><option value="right">{t("right")}</option>
-                        </select>
-                      </label>
-                      <label>{t("color")}<input type="color" value={current.color} onChange={(event) => update(current.id, { color: event.target.value } as Partial<TextElement>)} /></label>
-                      <label className="hm-check"><input type="checkbox" checked={current.bold} onChange={(event) => update(current.id, { bold: event.target.checked } as Partial<TextElement>)} />{t("bold")}</label>
-                    </div>
-                  </>
-                )}
-                {(current.kind === "rect" || current.kind === "line") && (
-                  <div className="ds-four">
-                    <label>{t("stroke")}{number(current.stroke, (stroke) => update(current.id, { stroke } as Partial<ShapeElement>), 0.05, 20, 0.1)}</label>
-                    <label>{t("color")}<input type="color" value={current.color} onChange={(event) => update(current.id, { color: event.target.value } as Partial<ShapeElement>)} /></label>
-                    <label>{t("lineStyle")}
-                      <select value={current.dash ? "dashed" : "solid"} data-testid="design-line-style" onChange={(event) =>
-                        update(current.id, { dash: event.target.value === "dashed" ? { length: 2, gap: 1.5, round: false } : undefined } as Partial<ShapeElement>)}>
-                        <option value="solid">{t("solid")}</option><option value="dashed">{t("dashed")}</option>
-                      </select>
-                    </label>
-                  </div>
-                )}
-                {(current.kind === "rect" || current.kind === "line") && current.dash && (
-                  <div className="ds-four" data-testid="design-dash">
-                    <label>{t("dashLength")}{number(current.dash.length, (length) => update(current.id, { dash: { ...current.dash!, length } } as Partial<ShapeElement>), DASH.length[0], DASH.length[1], 0.5)}</label>
-                    <label>{t("dashGap")}{number(current.dash.gap, (gap) => update(current.id, { dash: { ...current.dash!, gap } } as Partial<ShapeElement>), DASH.gap[0], DASH.gap[1], 0.5)}</label>
-                    <label className="hm-check"><input type="checkbox" checked={current.dash.round} onChange={(event) => update(current.id, { dash: { ...current.dash!, round: event.target.checked } } as Partial<ShapeElement>)} />{t("roundEnds")}</label>
-                  </div>
-                )}
-                {current.kind === "image" && (
-                  <>
-                    <label>{t("tone")}
-                      <select value={toneOf(current)} data-testid="design-tone" onChange={(event) => update(current.id, { tone: event.target.value as ImageElement["tone"] } as Partial<ImageElement>)}>
-                        {TONES.map((tone) => <option key={tone} value={tone}>{t(`tone_${tone}` as DesignKey)}</option>)}
-                      </select>
-                    </label>
-                    {toneOf(current) === "threshold" && (
-                      <label>{t("cut")} <output>{current.cut ?? CUT.usual}</output>
-                        <input type="range" min={CUT.low} max={CUT.high} value={current.cut ?? CUT.usual} data-testid="design-cut"
-                          onChange={(event) => update(current.id, { cut: Number(event.target.value) } as Partial<ImageElement>)} />
-                      </label>
-                    )}
-                    <p className="hm-hint">{t(`toneHelp_${toneOf(current)}` as DesignKey)}</p>
-                    <button onClick={() => { replacing.current = current.id; picture.current?.click(); }}>{t("replace")}</button>
-                  </>
-                )}
-                {label.columns.length > 0 && (current.kind === "text" || current.kind === "barcode") && (
-                  <div className="hm-chips ds-columns" aria-label={t("insert")}>
-                    <span>{t("insert")}</span>
-                    {label.columns.map((column) => <button key={column} data-column={column} onClick={() => insertColumn(column)}>{`\${${column}}`}</button>)}
-                  </div>
-                )}
-                {issueFor(current.id) && <p className="hm-status ds-issue" role="status">{message(issueFor(current.id)!)}</p>}
-                <label>{t("rotation")}
-                  <select value={current.rotation} data-testid="design-rotation" onChange={(event) => {
-                    const rotation = Number(event.target.value) as Rotation;
-                    // A quarter turn swaps the box's sides about its middle, so the element keeps its own shape.
-                    const swap = rotation % 180 !== current.rotation % 180;
-                    update(current.id, swap ? { rotation, w: current.h, h: current.w, x: Math.round((current.x + (current.w - current.h) / 2) * 10) / 10, y: Math.round((current.y + (current.h - current.w) / 2) * 10) / 10 } : { rotation });
-                  }}>
-                    {[0, 90, 180, 270].map((angle) => <option key={angle} value={angle}>{angle}°</option>)}
-                  </select>
-                </label>
-                <div className="hm-row ds-buttons">
-                  <button onClick={() => stack(current.id, "front")} disabled={label.elements.at(-1)?.id === current.id} data-testid="design-front">{t("front")}</button>
-                  <button onClick={() => stack(current.id, "forward")} disabled={label.elements.at(-1)?.id === current.id} data-testid="design-forward">{t("forward")}</button>
-                  <button onClick={() => stack(current.id, "backward")} disabled={label.elements[0]?.id === current.id} data-testid="design-backward">{t("backward")}</button>
-                  <button onClick={() => stack(current.id, "back")} disabled={label.elements[0]?.id === current.id} data-testid="design-back">{t("back")}</button>
-                  <button onClick={() => duplicate(current)} data-testid="design-duplicate">{t("duplicate")}</button>
-                  <button onClick={() => remove(current.id)} data-testid="design-remove">{t("remove")}</button>
-                </div>
+              <div className="ds-fields" data-panel={panelOf(current)} data-testid="design-panel">
+                {settingsPanel(current)}
               </div>
             )}
           </section>
@@ -904,6 +999,7 @@ export function Designer({ language }: { language: string }) {
             <h2>{t("label")}</h2>
             <div className="ds-fields">
               <label>{t("name")}<input value={label.name} maxLength={120} onChange={(event) => change({ ...label, name: event.target.value })} /></label>
+              {lockPaperSize ? <p className="hm-hint" data-testid="design-locked-paper">{t("size")}: {label.width} × {label.height} mm</p> : <>
               <label>{t("size")}
                 <select value={custom ? "custom" : String(size)} data-testid="design-size" onChange={(event) => {
                   if (event.target.value === "custom") {
@@ -932,8 +1028,9 @@ export function Designer({ language }: { language: string }) {
                   <label>{t("height")}{number(label.height, (height) => change({ ...label, height }), LIMITS.side[0], LIMITS.side[1])}</label>
                 </div>
               )}
+              </>}
               <label>{t("dpi")}
-                <select value={label.dpi} data-testid="design-dpi" onChange={(event) => change({ ...label, dpi: Number(event.target.value) as Dpi })}>
+                <select value={label.dpi} disabled={lockResolution} data-testid="design-dpi" onChange={(event) => change({ ...label, dpi: Number(event.target.value) as Dpi })}>
                   {DPIS.map((dpi) => <option key={dpi} value={dpi}>{dpi} dpi</option>)}
                 </select>
               </label>
@@ -941,7 +1038,8 @@ export function Designer({ language }: { language: string }) {
             </div>
           </section>
 
-          <section className="hm-panel">
+          {/* From the batch tool the data is the batch's: no table of its own to paste here. */}
+          {!onApply && <section className="hm-panel">
             <h2>{t("data")}</h2>
             <p className="hm-hint">{t("dataHelp")}</p>
             {label.rows.length > 0 ? (
@@ -1001,7 +1099,7 @@ export function Designer({ language }: { language: string }) {
                 </label>
               </div>
             )}
-          </section>
+          </section>}
         </div>
       </div>
     </div>
