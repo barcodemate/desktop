@@ -23,9 +23,29 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: npm run test:app
+      # Signed with the Developer ID certificate and notarized by Apple when the repository holds
+      # the credentials; without them (a fork, say) the packages are built unsigned, as before.
       - name: Package macOS
         if: runner.os == 'macOS'
-        run: npx electron-builder --mac dmg zip --arm64 --x64 --publish never
+        env:
+          CSC_LINK: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          if [ -n "$CSC_LINK" ]; then
+            if [ -n "$APPLE_API_KEY_P8" ]; then
+              export APPLE_API_KEY="$RUNNER_TEMP/notary-key.p8"
+              printf '%s' "$APPLE_API_KEY_P8" > "$APPLE_API_KEY"
+            fi
+          else
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY_ID APPLE_API_ISSUER
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+          fi
+          unset APPLE_API_KEY_P8
+          npx electron-builder --mac dmg zip --arm64 --x64 --publish never
+          rm -f "$RUNNER_TEMP/notary-key.p8"
       - name: Package Windows
         if: runner.os == 'Windows'
         run: npx electron-builder --win nsis --x64 --publish never
@@ -49,6 +69,24 @@ jobs:
           VERSION=$(node -p "require('./package.json').version")
           ditto -x -k "release/BarcodeMate-$VERSION-mac-$ARCH.zip" "$RUNNER_TEMP/BarcodeMate-installed"
           BARCODEMATE_EXECUTABLE="$RUNNER_TEMP/BarcodeMate-installed/BarcodeMate.app/Contents/MacOS/BarcodeMate" npm run test:app
+      # A signed build must also pass what a visitor's Mac checks: the signature, Gatekeeper and
+      # the notarization ticket stapled to the app, for both chips.
+      - name: Check macOS signature and notarization
+        if: runner.os == 'macOS'
+        env:
+          SIGNED: ${{ secrets.MAC_CERTIFICATE_P12_BASE64 != '' }}
+        run: |
+          if [ "$SIGNED" != "true" ]; then echo "No signing certificate configured: packages are unsigned."; exit 0; fi
+          VERSION=$(node -p "require('./package.json').version")
+          for ARCH in arm64 x64; do
+            DIR="$RUNNER_TEMP/check-$ARCH"
+            ditto -x -k "release/BarcodeMate-$VERSION-mac-$ARCH.zip" "$DIR"
+            APP="$DIR/BarcodeMate.app"
+            codesign --verify --deep --strict --verbose=2 "$APP"
+            codesign -dv --verbose=2 "$APP" 2>&1 | grep -E '^(Authority=Developer ID Application|TeamIdentifier|Runtime Version)'
+            xcrun stapler validate "$APP"
+            spctl --assess --type execute --verbose=2 "$APP"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

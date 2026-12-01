@@ -72,10 +72,13 @@
           ]
         }
       ],
-      "identity": null,
       "extendInfo": {
         "NSMicrophoneUsageDescription": "Record a short list of items to prepare household labels when you choose voice input."
-      }
+      },
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist"
     },
     "win": {
       "target": [
