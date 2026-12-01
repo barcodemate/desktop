@@ -20,7 +20,11 @@ test.beforeEach(async () => {
     ...(process.env.BARCODEMATE_EXECUTABLE
       ? { executablePath: process.env.BARCODEMATE_EXECUTABLE, args: [] }
       : { args: ["."] }),
-    env: { ...process.env, BARCODEMATE_TEST_DIR: temp },
+    env: {
+      ...process.env,
+      BARCODEMATE_TEST_DIR: temp,
+      ...(test.info().title.includes("still starting") ? { BARCODEMATE_TEST_SLOW_START: "2500" } : {}),
+    },
   });
   page = await app.firstWindow();
   await page.waitForSelector("h1");
@@ -332,4 +336,13 @@ test("the usage notice comes before the app, and the record is readable in the a
   await expect(page.getByRole("heading", { name: "What this app has sent" })).toBeVisible();
   await expect(page.getByText("Nothing has been sent.")).toBeVisible();
   await page.locator(".modal-actions").getByRole("button", { name: "Back" }).click();
+});
+test("edits made while the app is still starting are kept", async () => {
+  // The saved project arrives 2.5 s late here, as it can on a slow Windows start. What was
+  // done in the meantime must not be replaced by it.
+  await page.getByRole("button", { name: "Batch data", exact: true }).click();
+  await page.getByRole("button", { name: "Add row", exact: true }).click();
+  await page.getByLabel("Data row 1", { exact: true }).fill("KEEP-0001");
+  await page.waitForTimeout(3500);
+  await expect(page.getByLabel("Data row 1", { exact: true })).toHaveValue("KEEP-0001");
 });

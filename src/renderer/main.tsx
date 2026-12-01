@@ -403,7 +403,11 @@ function App() {
         window.desktop.recover(),
         window.desktop.loadLibrary(),
       ]);
-      if (p) {
+      // Starting up can take seconds (a slow disk, a virus scan on Windows). Whatever the
+      // person has already done in that time stands: a project arriving late never replaces it.
+      if (undo.current.length) {
+        // Their edits are kept; the autosave below takes over from the recovered copy.
+      } else if (p) {
         current.current = p;
         setProject(p);
       } else if (!savedLanguageAtLaunch.current) {

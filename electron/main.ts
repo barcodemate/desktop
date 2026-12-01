@@ -409,6 +409,9 @@ app.whenReady().then(async () => {
     await atomic(dataFile("library.json"), JSON.stringify(projects));
   });
   safeHandler("recover", async () => {
+    // Tests stand in for a slow start (a virus scan on Windows) to check that early edits are kept.
+    const slow = Number(process.env.BARCODEMATE_TEST_DIR && process.env.BARCODEMATE_TEST_SLOW_START);
+    if (slow > 0) await new Promise((resolve) => setTimeout(resolve, Math.min(slow, 10_000)));
     const p = await readJSON(dataFile("recovery.json"));
     return p ? validateProject(p) : null;
   });
