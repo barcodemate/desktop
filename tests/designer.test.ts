@@ -384,10 +384,11 @@ test("a picture becomes printer dots: light colours survive as scattered dots, o
   assert.match(drawn, /href="data:image\/png;base64,BBBB"/);
 });
 
-test("the designer speaks every language the website does, with the same placeholders", async () => {
+test("the designer speaks every language the app does, with the same placeholders", async () => {
   const { designMessages, designText } = await import("../src/designer/i18n");
   const { readFileSync } = await import("node:fs");
-  const site = (JSON.parse(readFileSync(new URL("../../src/main/resources/i18n/languages.json", import.meta.url), "utf8")) as { code: string }[]).map((language) => language.code);
+  // The app's own list, the same 24 as the website's: this repository is built on its own.
+  const site = (JSON.parse(readFileSync(new URL("../src/i18n/languages.json", import.meta.url), "utf8")) as { code: string }[]).map((language) => language.code);
   assert.deepEqual(Object.keys(designMessages).sort(), [...site].sort());
   const keys = Object.keys(designMessages.en);
   const tokens = (text: string) => (text.match(/\{detail\}|\{limit\}|\$\{[^}]*\}/g) ?? []).sort().join(" ");
