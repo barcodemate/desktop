@@ -39,6 +39,8 @@ import { ZebraPrinter } from "./ZebraPrinter";
 import { printerHttpUrl } from "./httpPrinter";
 import { PrinterLinkDialog } from "./PrinterLinkDialog";
 import { HTTP_PRINTER_STORE } from "./WebZebraPrinter";
+import { taskPage, taskImported, taskOutput, taskFailed } from "../web/taskUsage";
+import { offerPrintCheck } from "../web/printCheck";
 import { checkedDocument, createZpl } from "./output";
 import { text, type WarehouseKey } from "./i18n";
 import { isRTL, type HomeKey } from "../home/i18n";
@@ -232,6 +234,8 @@ export function Warehouse({
     surface = useRef<HTMLDivElement>(null),
     backup = useRef<HTMLInputElement>(null),
     csvFile = useRef<HTMLInputElement>(null),
+    // Where "did the labels print right?" appears after a print, on the website.
+    answerHost = useRef<HTMLDivElement>(null),
     last = useRef<ReturnType<typeof renderWarehouse> | null>(null);
   const undo = useRef<WarehouseProject[]>([]);
   const [undoCount, setUndoCount] = useState(0);
@@ -407,12 +411,18 @@ export function Warehouse({
     a.download = name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
+    const page = taskPage();
+    if (page && extension === "zpl") taskOutput(page, "zpl");
   };
   const print = (scope: "one" | "all" = "all") =>
     run(async () => {
       const { frame: check, view: output } = await checkedDocument(
         scope === "one" ? sampleProject(project) : project,
-      );
+      ).catch((error) => {
+        const page = taskPage();
+        if (page) taskFailed(page, "export_failed");
+        throw error;
+      });
       try {
         if (desktop) {
           const done = await desktop.print({
@@ -426,6 +436,11 @@ export function Warehouse({
         } else {
           check.contentWindow!.focus();
           check.contentWindow!.print();
+          const page = taskPage();
+          if (page) {
+            taskOutput(page, "print_dialog");
+            offerPrintCheck(answerHost.current, page, "system", language);
+          }
         }
       } finally {
         setTimeout(() => check.remove(), desktop ? 0 : 60000);
@@ -489,7 +504,13 @@ export function Warehouse({
   const stage = (input: string) => {
     try {
       const parsed = parseImport(input);
-      if (!parsed.length) throw new WarehouseError("importError");
+      if (!parsed.length) {
+        const page = taskPage();
+        if (page) taskFailed(page, "import_empty");
+        throw new WarehouseError("importError");
+      }
+      const page = taskPage();
+      if (page) taskImported(page);
       setCsv(input);
       setTable(parsed);
       setMap({
@@ -619,7 +640,7 @@ export function Warehouse({
     <label key={key}>
       {label}
       {unit && ` (${unit})`}
-      <span data-field={key}>
+      <span data-field={key} data-fix={key === "offsetX" ? "offset" : undefined}>
         <AdjustmentInput
           value={value}
           onChange={onChange}
@@ -779,9 +800,13 @@ export function Warehouse({
           if (f)
             void run(async () => {
               // A Shopify export carries every product description.
-              if (f.size > (shopify ? 20_000_000 : 2_000_000))
+              const page = taskPage();
+              if (f.size > (shopify ? 20_000_000 : 2_000_000)) {
+                if (page) taskFailed(page, "import_unreadable");
                 throw new WarehouseError("importError");
+              }
               const input = await f.text();
+              if (retail && page) taskImported(page);
               if (retail) setIncomingRetail({ text: input });
               else stage(input);
             });
@@ -1133,6 +1158,7 @@ export function Warehouse({
                 </button>
               )}
             </div>
+            <div ref={answerHost} />
           </div>
         </aside>
         <div
@@ -1251,6 +1277,7 @@ export function Warehouse({
                 {t("preset")}
                 <select
                   data-testid="warehouse-paper"
+                  data-fix="paper"
                   value={customPaper ? "custom" : (stock?.key ?? "custom")}
                   onChange={(e) => {
                     setCustomPaper(e.target.value === "custom");

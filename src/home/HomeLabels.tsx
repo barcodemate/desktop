@@ -37,6 +37,8 @@ import { useScreenPreview } from "./ScreenPreview";
 import { countryForTimeZone, regionChoices, regionCodes } from "./regional";
 import { usePairing, restoredPair, type PairRequest } from "./pairing";
 import { PairPanel } from "./PairPanel";
+import { taskPage, taskOutput, taskFailed } from "../web/taskUsage";
+import { offerPrintCheck } from "../web/printCheck";
 const REGION_STORE = "barcodemate.home.region.v1";
 const STORE = "barcodemate.home.v1";
 const languageName = (code: string) => {
@@ -126,6 +128,8 @@ export function HomeLabels({ language, onPrint, onSave, voiceAPI, pairingAPI }: 
   pair.hold.current = busy || recording;
   const group = project.activeGroup ?? 0;
   const undo = useRef<HomeProject[]>([]),
+    // Where "did the labels print right?" appears after a print, on the website.
+    answerHost = useRef<HTMLDivElement>(null),
     backupMenu = useRef<HTMLDetailsElement>(null),
     frame = useRef<HTMLIFrameElement>(null),
     file = useRef<HTMLInputElement>(null),
@@ -440,9 +444,17 @@ export function HomeLabels({ language, onPrint, onSave, voiceAPI, pairingAPI }: 
         check.contentWindow!.focus();
         check.contentWindow!.print();
         setTimeout(() => check?.remove(), 60000);
+        // A test sheet is not the labels; only a real print is counted and asked about.
+        const page = taskPage();
+        if (page && !calibration) {
+          taskOutput(page, "print_dialog");
+          offerPrintCheck(answerHost.current, page, "system", language);
+        }
       }
     } catch (error) {
       check?.remove();
+      const page = taskPage();
+      if (page && !calibration) taskFailed(page, "export_failed");
       setNotice(
         t(
           error instanceof Error && error.message === "offset-overflow"
@@ -1122,6 +1134,7 @@ export function HomeLabels({ language, onPrint, onSave, voiceAPI, pairingAPI }: 
                 <select
                   aria-label={t("all")}
                   data-testid="home-paper"
+                  data-fix="paper"
                   value={project.paper.id}
                   onChange={(e) => selectPaper(e.target.value)}
                 >
@@ -1274,7 +1287,7 @@ export function HomeLabels({ language, onPrint, onSave, voiceAPI, pairingAPI }: 
                 </select>
               </label>
               {(["offsetX", "offsetY"] as const).map((k) => (
-                <label key={k}>
+                <label key={k} data-fix={k === "offsetX" ? "offset" : undefined}>
                   {t(k)} · mm
                   <AdjustmentInput
                     value={project[k]}
@@ -1380,6 +1393,7 @@ export function HomeLabels({ language, onPrint, onSave, voiceAPI, pairingAPI }: 
               {t("test")}
             </button>
           </div>
+          <div ref={answerHost} />
         </section>
       </div>
     </div>

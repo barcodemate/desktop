@@ -11,6 +11,8 @@ import { text, type WarehouseKey } from "./i18n";
 import { AdjustmentInput } from "../home/AdjustmentInput";
 import { PdfDrop } from "./PdfDrop";
 import type { PdfLabel } from "./pdfLabel";
+import { taskPage, taskOutput, printSent, printSpeed } from "../web/taskUsage";
+import { offerPrintCheck } from "../web/printCheck";
 
 export const HTTP_PRINTER_STORE = "barcodemate.warehouse.http.v1";
 const STORE = HTTP_PRINTER_STORE;
@@ -61,6 +63,17 @@ export function WebZebraPrinter({
   const [confirmed, setConfirmed] = useState(false);
   const [notice, setNotice] = useState<WarehouseKey | null>(null);
   const sending = useRef(false);
+  const answerHost = useRef<HTMLDivElement>(null);
+  // Counted on the website only; the desktop app's own panel never names a page.
+  const sent = (result: "sent" | "failed" | "declined", started = 0, pages = 0) => {
+    const page = taskPage();
+    if (!page) return;
+    printSent(page, "http", result);
+    if (result !== "sent") return;
+    printSpeed("http", performance.now() - started, pages);
+    taskOutput(page, "http");
+    offerPrintCheck(answerHost.current, page, "http", language);
+  };
   const hostInput = useRef<HTMLInputElement>(null);
   const checkTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeCheck = useRef<AbortController | null>(null);
@@ -154,13 +167,18 @@ export function WebZebraPrinter({
           !window.confirm(
             `${t("confirmSend")}\n${url}/pstprnt\n${pages} ${t("page")}`,
           )
-        )
+        ) {
+          sent("declined");
           return;
+        }
         try {
+          const started = performance.now();
           await sendHttpPrinter(address, zpl);
           setNotice("httpSent");
+          sent("sent", started, pages);
         } catch {
           setNotice("httpSendFailed");
+          sent("failed");
         }
       } finally {
         sending.current = false;
@@ -189,16 +207,21 @@ export function WebZebraPrinter({
           !window.confirm(
             `${t("confirmSend")}\n${url}/pstprnt\n${label.name}\n${label.pages} ${t("page")}`,
           )
-        )
+        ) {
+          sent("declined");
           return;
+        }
         try {
+          const started = performance.now();
           // One request per page keeps each job within the size the printer
           // accepts, and stops at the first page that fails.
           for (let page = 1; page <= label.pages; page++)
             await sendHttpPrinter(address, await label.zpl(page));
           setNotice("httpSent");
+          sent("sent", started, label.pages);
         } catch {
           setNotice("httpSendFailed");
+          sent("failed");
         }
       } finally {
         sending.current = false;
@@ -338,6 +361,7 @@ export function WebZebraPrinter({
           {t(notice)}
         </p>
       )}
+      <div ref={answerHost} />
     </section>
   );
 }
