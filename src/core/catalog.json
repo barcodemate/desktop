@@ -1342,7 +1342,7 @@
     "category": "Linear & industrial",
     "showTextOption": true,
     "adjustableHeight": true,
-    "options": {},
+    "options": {"includecheck": true},
     "keywords": "code93"
   },
   {
@@ -1359,7 +1359,7 @@
     "category": "Linear & industrial",
     "showTextOption": true,
     "adjustableHeight": true,
-    "options": {},
+    "options": {"includecheck": true},
     "keywords": "code93ext"
   },
   {
