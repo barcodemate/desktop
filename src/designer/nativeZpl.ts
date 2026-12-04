@@ -121,6 +121,8 @@ const RETAIL: Record<string, { modules: number; digits: number; command: (h: num
   ean8: { modules: 67, digits: 7, command: (h) => `^B8N,${h},N,N` },
 };
 
+/** How far below its ^FO a printer sets a ^BQ symbol: the ^BY bar height, set to its least just before. */
+const QR_DROP = 10;
 /** The printer's own field for one drawn code, placed at (x, y) dots, or null when it would not be the same symbol. */
 export function nativeField(type: string, data: string, inner: string, module: number, x: number, y: number): Native | null {
   // ^BY takes 1 to 10 dots a module, ^BQ a magnification of 1 to 10; ^BX any whole number of dots.
@@ -175,7 +177,12 @@ export function nativeField(type: string, data: string, inner: string, module: n
     if (type === "qrcode") {
       // Model 2, error correction M as the preview encodes it, the encoder's choice of mode.
       if (columns !== rows || columns < 21 || columns > 177 || (columns - 21) % 4) return null;
-      return { field: `${at}^BQN,2,${module}^FH_^FDMA,${hex(data)}^FS\n`, inner: shapes };
+      // A Zebra printer sets ^BQ lower than its ^FO by the bar height ^BY last set: after a Code 128
+      // 360 dots tall, a QR code printed 30 mm low (ZD621, 2026-12-04). So the height is set to its
+      // least, 10 dots, and the field starts 10 dots higher; a code nearer the top than that stays a picture.
+      const top = y + Math.round(box.top) - QR_DROP;
+      if (top < 0) return null;
+      return { field: `^BY${module},2,${QR_DROP}^FO${x + Math.round(box.left)},${top}^BQN,2,${module}^FH_^FDMA,${hex(data)}^FS\n`, inner: shapes };
     }
     // ECC 200 with the preview's own rows and columns, so the printer makes the same size of symbol.
     if (/[^\x20-\x7e]|~/.test(data)) return null;
