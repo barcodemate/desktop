@@ -26,6 +26,7 @@ test("only whitelisted event and type pairs can be sent", () => {
   assert.equal(allowed("app_generate", "code128", formats), true);
   assert.equal(allowed("app_generate", "not-a-format", formats), false);
   assert.equal(allowed("app_import", "csv", formats), true);
+  assert.equal(allowed("app_import", "xlsx", formats), true);
   assert.equal(allowed("app_import", "/Users/someone/stock.csv", formats), false);
   assert.equal(allowed("app_export", "png", formats), true);
   assert.equal(allowed("app_fail", "print", formats), true);
@@ -34,12 +35,26 @@ test("only whitelisted event and type pairs can be sent", () => {
   assert.equal(allowed("app_cancel", "export", formats), true);
   assert.equal(allowed("app_cancel", "print", formats), true);
   assert.equal(allowed("app_cancel", "/Users/someone/labels.pdf", formats), false);
+  // A failure's reason: "<step>.<reason>", both from closed lists.
+  assert.equal(allowed("app_fail_reason", "import.quantity", formats), true);
+  assert.equal(allowed("app_fail_reason", "import.row_limit", formats), true);
+  assert.equal(allowed("app_fail_reason", "export.enospc", formats), true);
+  assert.equal(allowed("app_fail_reason", "print.native", formats), true);
+  assert.equal(allowed("app_fail_reason", "print.err_insufficient_resources", formats), true);
+  assert.equal(allowed("app_fail_reason", "import", formats), false);
+  assert.equal(allowed("app_fail_reason", "quantity", formats), false);
+  assert.equal(allowed("app_fail_reason", "scan.app", formats), false);
+  assert.equal(allowed("app_fail_reason", "import.ENOSPC", formats), false);
+  assert.equal(allowed("app_fail_reason", "import.quantity.extra", formats), false);
+  assert.equal(allowed("app_fail_reason", "import.Row 1: quantity must be", formats), false);
+  assert.equal(allowed("app_fail_reason", "export./Users/someone/a.png", formats), false);
+  assert.equal(allowed("app_fail", "import.quantity", formats), false);
   assert.equal(allowed("app_everything", "code128", formats), false);
   assert.equal(allowed("app_generate", "x".repeat(41), formats), false);
   // The set is closed: nothing outside it is a valid event at all. The count is
   // asserted so that growing it stays a deliberate, reviewed change.
   for (const event of EVENTS) assert.equal(typeof event, "string");
-  assert.equal(EVENTS.length, 8);
+  assert.equal(EVENTS.length, 9);
 });
 
 test("nothing is sent before the notice is agreed to, and no file can imply agreement", async () => {

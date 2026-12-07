@@ -9,8 +9,10 @@ import {
 } from "./model";
 import { encode } from "./barcode";
 import type { Design } from "./model";
+import { tagFailure } from "./failure";
 export function parseTable(text: string, delimiter?: string) {
-  if (text.length > 20_000_000) throw Error("Import limit is 20 MB.");
+  if (text.length > 20_000_000)
+    throw tagFailure(Error("Import limit is 20 MB."), "table");
   const result = Papa.parse<string[]>(text.replace(/^\uFEFF/, ""), {
     skipEmptyLines: "greedy",
     delimiter: delimiter || undefined,
@@ -19,9 +21,12 @@ export function parseTable(text: string, delimiter?: string) {
     (e) => e.code !== "UndetectableDelimiter",
   );
   if (errors.length)
-    throw Error(`CSV: ${errors[0].message} (row ${(errors[0].row ?? 0) + 1})`);
+    throw tagFailure(
+      Error(`CSV: ${errors[0].message} (row ${(errors[0].row ?? 0) + 1})`),
+      "table",
+    );
   if (result.data.length > 10001)
-    throw Error("Import at most 10,000 rows at a time.");
+    throw tagFailure(Error("Import at most 10,000 rows at a time."), "table");
   return result.data;
 }
 export function mapRows(
@@ -40,8 +45,9 @@ export function mapRows(
     const data = cells[mapping.data] ?? "";
     const q = mapping.quantity >= 0 ? Number(cells[mapping.quantity]) : 1;
     if (!Number.isInteger(q) || q < 1 || q > 10000)
-      throw Error(
-        `Row ${i + 1}: quantity must be an integer from 1 to 10,000.`,
+      throw tagFailure(
+        Error(`Row ${i + 1}: quantity must be an integer from 1 to 10,000.`),
+        "quantity",
       );
     return {
       ...rowFrom(data, cells[mapping.name] ?? "", q, cells[mapping.type] ?? ""),
@@ -49,6 +55,38 @@ export function mapRows(
       captionBelow: cells[mapping.captionBelow] ?? "",
     };
   });
+}
+/**
+ * Whether the first row looks like column names while "first row contains
+ * column names" is off. Importing it would make a label out of "SKU", or fail
+ * outright on a quantity of "Qty" — likely behind many of the failed imports.
+ * Only a hint: the person decides, since a first row of words can be real data.
+ *
+ * With a copies column the test is direct: the first row's cell there is not a
+ * number while a later row's is. Without one, the first row has no digit in
+ * any cell while most later values in the data column do.
+ */
+export function headerLooksMissing(
+  table: string[][],
+  mapping: { data: number; quantity: number },
+  header: boolean,
+): boolean {
+  if (header || table.length < 2) return false;
+  const [first, ...rest] = table;
+  const later = rest.slice(0, 200);
+  if (mapping.quantity >= 0) {
+    const isNumber = (cell = "") =>
+      cell.trim() !== "" && Number.isFinite(Number(cell));
+    const cell = first[mapping.quantity] ?? "";
+    return (
+      cell.trim() !== "" &&
+      !isNumber(cell) &&
+      later.some((cells) => isNumber(cells[mapping.quantity]))
+    );
+  }
+  if (first.some((cell) => /\d/.test(cell))) return false;
+  const digits = later.filter((cells) => /\d/.test(cells[mapping.data] ?? ""));
+  return digits.length * 2 > later.length;
 }
 /**
  * A column of same-length digits is almost always a retail code, and the

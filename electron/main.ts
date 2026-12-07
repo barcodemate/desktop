@@ -22,6 +22,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { validateProject, type Project } from "../src/core/model";
+import { NATIVE_ERROR } from "../src/core/failure";
 import { languages, negotiateLanguage, translate } from "../src/i18n";
 let main: BrowserWindow;
 let saving = Promise.resolve();
@@ -46,6 +47,13 @@ async function atomic(file: string, data: string | Buffer) {
   await writeFile(temp, data, { mode: 0o600 });
   await rename(temp, file);
 }
+/**
+ * A failure reported by Chromium's printing layer, which gives a bare word
+ * ("failed") and no code. The name crosses IPC inside the message, so the
+ * renderer can count it as "native" rather than as a defect in our code.
+ */
+const native = (message: string) =>
+  Object.assign(Error(message), { name: NATIVE_ERROR });
 function safeHandler(name: string, callback: (...args: any[]) => unknown) {
   ipcMain.handle(name, (event, ...args) => {
     if (
@@ -422,10 +430,12 @@ app.whenReady().then(async () => {
       .then(() => atomic(dataFile("recovery.json"), JSON.stringify(p)));
     return saving;
   });
+  // The folder of the last file imported: a copy marked with its problems is offered beside it.
+  let importFolder = "";
   safeHandler("table:import", async () => {
     const res = await dialog.showOpenDialog(main, {
       filters: [
-        { name: M("CSV / TSV / text"), extensions: ["csv", "tsv", "txt"] },
+        { name: M("Excel / CSV / TSV / text"), extensions: ["xlsx", "csv", "tsv", "txt"] },
       ],
       properties: ["openFile"],
     });
@@ -433,13 +443,35 @@ app.whenReady().then(async () => {
     const file = res.filePaths[0];
     if ((await stat(file)).size > 20_000_000)
       throw Error("Import limit is 20 MB.");
-    const bytes = await readFile(file);
-    const text =
-      bytes[0] === 255 && bytes[1] === 254
-        ? new TextDecoder("utf-16le").decode(bytes)
-        : new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    return { name: path.basename(file), text };
+    importFolder = path.dirname(file);
+    // Decoded in the window, which knows the language and lets the person pick an encoding.
+    return { name: path.basename(file), bytes: new Uint8Array(await readFile(file)) };
   });
+  safeHandler(
+    "table:report",
+    async (p: { name: string; bytes: Uint8Array; extension: string }) => {
+      if (
+        !p ||
+        !["xlsx", "csv", "tsv", "txt"].includes(p.extension) ||
+        !(p.bytes instanceof Uint8Array) ||
+        p.bytes.length > 64_000_000 ||
+        typeof p.name !== "string"
+      )
+        throw Error("Invalid export.");
+      const res = await dialog.showSaveDialog(main, {
+        defaultPath: path.join(importFolder || app.getPath("documents"), path.basename(p.name)),
+        filters: [{ name: p.extension.toUpperCase(), extensions: [p.extension] }],
+      });
+      if (res.canceled || !res.filePath) return null;
+      await atomic(res.filePath, Buffer.from(p.bytes));
+      // Opened in Excel (or whatever opens it) right away: that is the point of saving it.
+      if (!testMode) {
+        const failed = await shell.openPath(res.filePath);
+        if (failed) return { name: path.basename(res.filePath), opened: false };
+      }
+      return { name: path.basename(res.filePath), opened: !testMode };
+    },
+  );
   safeHandler(
     "file:save",
     async (p: { name: string; bytes: Uint8Array; extension: string }) => {
@@ -530,11 +562,15 @@ app.whenReady().then(async () => {
       try {
         await w.loadURL(`barcodemate://print/${id}`);
         if (p.pdf) {
-          const out = await w.webContents.printToPDF({
-            printBackground: true,
-            preferCSSPageSize: true,
-            margins: { top: 0, bottom: 0, left: 0, right: 0 },
-          });
+          const out = await w.webContents
+            .printToPDF({
+              printBackground: true,
+              preferCSSPageSize: true,
+              margins: { top: 0, bottom: 0, left: 0, right: 0 },
+            })
+            .catch((e: unknown) => {
+              throw native(e instanceof Error ? e.message : String(e));
+            });
           const res = await dialog.showSaveDialog(main, {
             defaultPath: path.basename(p.name) + ".pdf",
             filters: [{ name: "PDF", extensions: ["pdf"] }],
@@ -559,7 +595,7 @@ app.whenReady().then(async () => {
                 ? resolve("printed")
                 : error === "cancelled"
                   ? resolve(null)
-                  : reject(Error(error)),
+                  : reject(native(error)),
           ),
         );
       } finally {

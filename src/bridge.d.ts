@@ -46,7 +46,8 @@ export interface DesktopAPI {
   saveLibrary(projects: Project[]): Promise<void>;
   recover(): Promise<Project | null>;
   autosave(project: Project): Promise<void>;
-  importTable(): Promise<{ name: string; text: string } | null>;
+  importTable(): Promise<{ name: string; bytes: Uint8Array } | null>;
+  saveImportReport(p: { name: string; bytes: Uint8Array; extension: string }): Promise<{ name: string; opened: boolean } | null>;
   saveFile(payload: {
     name: string;
     bytes: Uint8Array;

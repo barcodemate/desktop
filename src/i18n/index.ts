@@ -79,7 +79,8 @@ const templates: [RegExp, string, string[]][] = [
   [/^“(.+)” is larger than the label at its actual size\. Reduce module width or height, or choose a larger label\.$/s, "“{name}” is larger than the label at its actual size. Reduce module width or height, or choose a larger label.", ["name"]],
 ];
 export function diagnostic(language: string, raw: string): string {
-  const text = raw.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "");
+  // NativeError marks a print failure for the usage reason code; people need not see it.
+  const text = raw.replace(/^Error invoking remote method '[^']+': (?:(?:Native)?Error: )?/, "");
   if (!text || language === "en") return text;
   if (Object.values(dictionaries[language] || {}).includes(text)) return text;
   if (dictionaries.en[text]) return translate(language, text);

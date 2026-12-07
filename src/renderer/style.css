@@ -1105,6 +1105,32 @@ h1 {
 .error-banner button {
   padding: 5px;
 }
+/* Sits under the error it would send, so what is being reported is never in doubt. */
+.error-report {
+  margin: -12px 0 20px;
+  font-size: 12px;
+}
+.error-report.open {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.error-report.open > p {
+  margin-bottom: 10px;
+  line-height: 1.6;
+}
+.error-report-preview {
+  max-height: 240px;
+  overflow: auto;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: var(--bg);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .toast {
   position: fixed;
   bottom: 30px;
@@ -1173,7 +1199,8 @@ h1 {
 }
 /* A suggestion, not a warning: the import is valid either way, so this reads
    as an offer and keeps the button out of the way of the primary action. */
-.import-hint {
+.import-hint,
+.header-hint {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -1185,11 +1212,13 @@ h1 {
   border-radius: 8px;
   background: var(--notice, #eef3ff);
 }
-.import-hint span {
+.import-hint span,
+.header-hint span {
   flex: 1 1 220px;
 }
 @media (prefers-color-scheme: dark) {
-  .import-hint {
+  .import-hint,
+  .header-hint {
     background: #1d2740;
     border-color: #2c3850;
   }
@@ -1561,4 +1590,73 @@ progress {
 .caption-notes button {
   flex: none;
   padding: 4px 10px;
+}
+/* Every row was checked and some have problems: how many, the first few, and
+   what the person can do. Nothing has been imported at this point. */
+.import-problems-count {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 0 0 14px;
+  padding: 11px 13px;
+  border-radius: 8px;
+  border: 1px solid #f0c36d;
+  background: #fff7e6;
+  font-weight: 600;
+}
+.import-problems-count svg {
+  flex: none;
+  margin-top: 1px;
+  color: #b26a00;
+}
+.import-problem-list {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  max-height: 240px;
+  overflow: auto;
+  font-size: 12px;
+}
+.import-problem-list li {
+  display: grid;
+  grid-template-columns: max-content minmax(60px, max-content) 1fr;
+  gap: 10px;
+  padding: 8px 11px;
+  border-bottom: 1px solid var(--line);
+}
+.import-problem-list li:last-child {
+  border-bottom: 0;
+}
+.import-problem-column {
+  color: var(--muted, #667);
+}
+.import-report-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.import-book {
+  margin: 0 0 14px;
+  padding: 10px 13px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.encoding-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+@media (prefers-color-scheme: dark) {
+  .import-problems-count {
+    background: #3a2c10;
+    border-color: #6b5222;
+  }
+  .import-problems-count svg {
+    color: #f0b44d;
+  }
 }

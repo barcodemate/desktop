@@ -18,7 +18,13 @@
  * app_cancel and app_fail both carry a step name and are deliberately separate:
  * closing a save dialog is a choice, a step that threw is a defect. Counting
  * both as one number made every cancellation look like a bug.
+ *
+ * app_fail_reason follows an app_fail with "<step>.<reason>", the reason taken
+ * from the closed list in src/core/failure.ts. It says what kind of failure it
+ * was (a full disk, a quantity that is not a number) without the error text.
  */
+
+import { REASONS, STEPS as STEP_NAMES } from "../src/core/failure";
 
 export const ENDPOINT = "https://barcodemate.com/api/usage";
 export const EVENTS = [
@@ -30,14 +36,16 @@ export const EVENTS = [
   "app_export",
   "app_fail",
   "app_cancel",
+  "app_fail_reason",
 ] as const;
 export type UsageEvent = (typeof EVENTS)[number];
 
 const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+$/;
-const SOURCES = new Set(["csv", "paste", "library"]);
+const SOURCES = new Set(["csv", "xlsx", "paste", "library"]);
 const TARGETS = new Set(["zpl", "system", "pdf"]);
 const FILES = new Set(["png", "svg", "gif", "pdf", "zpl", "csv", "zip"]);
-const STEPS = new Set(["generate", "import", "print", "export"]);
+const STEPS = new Set<string>(STEP_NAMES);
+const REASON_SET = new Set<string>(REASONS);
 /** The parts of the app a person can open. Which one is in use is all app_open says. */
 export const FEATURES = new Set(["design", "batch", "labels", "library", "scan", "home", "warehouse", "retail", "feedback"]);
 
@@ -53,6 +61,10 @@ export function allowed(event: string, type: string, formats: ReadonlySet<string
     case "app_export": return FILES.has(type);
     case "app_fail": return STEPS.has(type);
     case "app_cancel": return STEPS.has(type);
+    case "app_fail_reason": {
+      const [step, reason, ...rest] = type.split(".");
+      return rest.length === 0 && STEPS.has(step) && REASON_SET.has(reason ?? "");
+    }
     default: return false;
   }
 }

@@ -65,14 +65,34 @@ import {
 } from "../core/model";
 import { encode } from "../core/barcode";
 import {
-  parseTable,
-  mapRows,
   suggestType,
   sequence,
   rowsToCSV,
   labelSheets,
   labelDocument,
+  headerLooksMissing,
 } from "../core/batch";
+import {
+  ENCODINGS,
+  decodeText,
+  parseRecords,
+  readBook,
+  filled,
+  checkRows,
+  recordsWithProblems,
+  bookWithProblems,
+  type Check as RowCheck,
+  type Field,
+  type Problem,
+} from "../core/sheet";
+import { strToU8 } from "fflate";
+import {
+  failureReason,
+  tagFailure,
+  errorReport,
+  type Reason,
+  type Step,
+} from "../core/failure";
 import { wifi, vcard, gs1 } from "../core/assistants";
 import { batchZip, imageBytes } from "./export";
 import type {} from "../bridge";
@@ -204,10 +224,22 @@ function App() {
     [theme, setTheme] = useState(localStorage.getItem("theme") || "light");
   const [toast, setToast] = useState(""),
     [failure, setFailure] = useState(""),
+    // The step behind the error on screen, kept so the person can choose to
+    // send it. Only offered while that same message is still showing.
+    [report, setReport] = useState<{
+      step: Step;
+      reason: Reason;
+      message: string;
+    } | null>(null),
+    [reportOpen, setReportOpen] = useState(false),
+    [reportComment, setReportComment] = useState(""),
+    [reportEmail, setReportEmail] = useState(""),
+    [reportState, setReportState] = useState<"" | "sending" | "sent" | "error">(""),
     [search, setSearch] = useState(""),
     [library, setLibrary] = useState<Project[]>([]),
     [saveState, setSaveState] = useState(""),
     [info, setInfo] = useState({
+      locale: "",
       version: "0.2.0",
       platform: "",
       dataPath: "",
@@ -230,6 +262,12 @@ function App() {
       captionBelow: -1,
     }),
     [importName, setImportName] = useState(""),
+    // The file as chosen: an Excel workbook is read from these bytes, and a
+    // text file can be decoded again in another encoding.
+    [importSource, setImportSource] = useState<{ bytes: Uint8Array; kind: "xlsx" | "text"; encoding: string } | null>(null),
+    // Every row checked, with what is wrong; shown instead of the form until the person picks what to do.
+    [importCheck, setImportCheck] = useState<RowCheck | null>(null),
+    [checking, setChecking] = useState(""),
     [append, setAppend] = useState(true);
   const [seq, setSeq] = useState({
     start: "1",
@@ -330,20 +368,48 @@ function App() {
   /**
    * run() for a step worth counting. A step that throws is a defect and is
    * reported as app_fail; a step the person backed out of is app_cancel. Only
-   * the step name travels — never the error text, which can hold a file name.
+   * the step name and a reason code from a closed list travel — never the
+   * error text, which can hold a file name. The text is offered to the person
+   * instead, to send themselves if they choose (the error report below).
    */
-  const step = (
-    name: "generate" | "import" | "print" | "export",
-    fn: () => Promise<unknown> | unknown,
-  ) =>
+  const step = (name: Step, fn: () => Promise<unknown> | unknown) =>
     run(async () => {
       try {
         await fn();
       } catch (e) {
+        const reason = failureReason(e);
         count("app_fail", name);
+        count("app_fail_reason", name + "." + reason);
+        setReport({ step: name, reason, message: errorText(e) });
+        setReportOpen(false);
+        setReportState("");
         throw e;
       }
     });
+  const sendReport = async () => {
+    if (!report || reportState === "sending") return;
+    setReportState("sending");
+    try {
+      const r = await window.desktop.feedback(
+        "POST",
+        "",
+        errorReport({
+          ...report,
+          version: info.version,
+          platform: info.platform,
+          language,
+          comment: reportComment,
+          email: reportEmail,
+        }),
+      );
+      if (r.status !== 201) throw Error(String(r.status));
+      setReportState("sent");
+      setReportOpen(false);
+      setReportComment("");
+    } catch {
+      setReportState("error");
+    }
+  };
   /**
    * Picking a format starts it from its own sample, because the data that
    * suited the previous one usually will not encode. Shared with the import
@@ -357,7 +423,16 @@ function App() {
       const r = await window.desktop.importTable();
       if (r) {
         setImportName(r.name);
-        setImportText(r.text);
+        setImportCheck(null);
+        // A workbook is a zip file, whatever its name says.
+        if (r.bytes[0] === 0x50 && r.bytes[1] === 0x4b) {
+          setImportSource({ bytes: r.bytes, kind: "xlsx", encoding: "" });
+          setImportText("");
+        } else {
+          const decoded = decodeText(r.bytes, info.locale);
+          setImportSource({ bytes: r.bytes, kind: "text", encoding: decoded.encoding });
+          setImportText(decoded.text);
+        }
         setModal("import");
       }
     });
@@ -611,11 +686,38 @@ function App() {
   }, [tab, project]);
   const table = useMemo(() => {
     try {
-      return { rows: parseTable(importText), error: "" };
+      const source =
+        importSource?.kind === "xlsx"
+          ? readBook(importSource.bytes)
+          : parseRecords(importText);
+      return { ...filled(source.records), source, error: "" };
     } catch (e) {
-      return { rows: [], error: errorText(e) };
+      return { rows: [] as string[][], lines: [] as number[], source: null, error: errorText(e) };
     }
-  }, [importText]);
+  }, [importText, importSource]);
+  // A column chosen for an earlier file that this one does not have is let go of, not kept pointing at nothing.
+  const importColumns = table.rows[0]?.length ?? 0;
+  useEffect(() => {
+    if (!importColumns) return;
+    setMapping((m) => {
+      const next = { ...m };
+      for (const key of Object.keys(next) as (keyof typeof m)[])
+        if (next[key] >= importColumns) next[key] = key === "data" ? 0 : -1;
+      return Object.values(next).join() === Object.values(m).join() ? m : next;
+    });
+  }, [importColumns]);
+  const fieldLabel = (field: Field) =>
+    ({
+      data: L("Barcode data *", "条码数据 *").replace(/\s*\*$/, ""),
+      name: L("Name", "名称"),
+      quantity: L("Copies", "份数"),
+      type: L("Format ID", "格式 ID"),
+      captionAbove: L("Caption above", "上方说明"),
+      captionBelow: L("Caption below", "下方说明"),
+    })[field];
+  /** A problem's column as the person knows it: the name in their header row, else what it is mapped to. */
+  const problemColumn = (problem: Problem) =>
+    (hasHeader && table.rows[0]?.[mapping[problem.field]]?.trim()) || fieldLabel(problem.field);
   /**
    * Whether the column about to be imported looks like a format other than the
    * one the labels are set to. Silent when a Format ID column is mapped, since
@@ -634,6 +736,11 @@ function App() {
       ? { length: match.length, type: catalog.find((t) => t.id === match.id)! }
       : null;
   }, [table, hasHeader, mapping.data, mapping.type, project.design.type]);
+  // Only offered, never switched on by itself: a first row of words can be real data.
+  const headerHint = useMemo(
+    () => !table.error && headerLooksMissing(table.rows, mapping, hasHeader),
+    [table, mapping, hasHeader],
+  );
   const seqPreview = useMemo(() => {
     try {
       return {
@@ -722,23 +829,83 @@ function App() {
         setBusy("");
       }
     });
+  const addImported = (rows: Row[]) => {
+    if (rows.length + (append ? project.rows.length : 0) > 10000)
+      throw tagFailure(Error("Maximum 10,000 rows per project."), "row_limit");
+    count("app_import", importSource?.kind === "xlsx" ? "xlsx" : importName ? "csv" : "paste");
+    change((p) => ({ ...p, rows: append ? [...p.rows, ...rows] : rows }));
+    setSelected(new Set());
+    setBatchPage(0);
+    setImportCheck(null);
+    setModal(null);
+    setTab("batch");
+    notify(`${rows.length} ` + L("rows imported", "行数据已导入"));
+  };
+  /**
+   * Every row is checked before anything is imported. With no problems the
+   * rows go straight in; otherwise the person sees how many rows have
+   * problems and which, and picks: a copy of their file with the problems
+   * marked, or only the rows that are fine. Nothing is dropped unasked.
+   */
   const importRows = () =>
-    step("import", () => {
-      if (table.error) throw Error(table.error);
-      if (!table.rows.length)
-        throw Error(
-          L("Add a CSV file or paste some rows.", "请导入 CSV 或粘贴数据。"),
+    step("import", async () => {
+      if (table.error) throw tagFailure(Error(table.error), "table");
+      if (table.rows.length <= (hasHeader ? 1 : 0))
+        throw tagFailure(
+          Error(
+            L("Add a CSV file or paste some rows.", "请导入 CSV 或粘贴数据。"),
+          ),
+          "table",
         );
-      const rows = mapRows(table.rows, mapping, hasHeader);
-      if (rows.length + (append ? project.rows.length : 0) > 10000)
-        throw Error("Maximum 10,000 rows per project.");
-      count("app_import", importName ? "csv" : "paste");
-      change((p) => ({ ...p, rows: append ? [...p.rows, ...rows] : rows }));
-      setSelected(new Set());
-      setBatchPage(0);
-      setModal(null);
-      setTab("batch");
-      notify(`${rows.length} ` + L("rows imported", "行数据已导入"));
+      setImportCheck(null);
+      setChecking(L("Checking rows…", "正在检查每一行…"));
+      let check: RowCheck;
+      try {
+        check = await checkRows(table, mapping, hasHeader, project.design, (done, total) =>
+          setChecking(L("Checking rows… {done} of {total}", undefined, { done, total })),
+        );
+      } finally {
+        setChecking("");
+      }
+      if (!check.problems.length) return addImported(check.rows);
+      setImportCheck(check);
+      // Counted like a failed import, with what kind of problem most rows have.
+      const copies = check.problems.filter((p) => p.field === "quantity").length;
+      count("app_fail", "import");
+      count("app_fail_reason", "import." + (copies * 2 > check.problems.length ? "quantity" : "data"));
+    });
+  const importGoodRows = () =>
+    step("import", () => {
+      if (importCheck) addImported(importCheck.rows);
+    });
+  /** A copy of the person's file with one more column saying what is wrong on each row, saved and opened. */
+  const saveImportReport = () =>
+    run(async () => {
+      if (!importCheck || !table.source) return;
+      const say = (p: Problem) => problemColumn(p) + ": " + D(p.message);
+      const heading = L("Problem", "问题");
+      const headerLine = hasHeader ? table.lines[0] : null;
+      const base = (importName || L("Pasted rows", "粘贴的数据")).replace(/\.[^.]+$/, "");
+      let bytes: Uint8Array, extension: string;
+      if (importSource?.kind === "xlsx") {
+        bytes = bookWithProblems(importSource.bytes, importCheck.problems, say, heading, headerLine);
+        extension = "xlsx";
+      } else {
+        bytes = strToU8(recordsWithProblems(table.source, importCheck.problems, say, heading, headerLine));
+        const own = importName.match(/\.(csv|tsv|txt)$/i)?.[1].toLowerCase();
+        extension = own || (table.source.delimiter === "\t" ? "tsv" : "csv");
+      }
+      const saved = await window.desktop.saveImportReport({
+        name: `${base} (${L("problems marked", "已标出问题")}).${extension}`,
+        bytes,
+        extension,
+      });
+      if (saved)
+        notify(
+          saved.opened
+            ? L("Saved and opened {name}.", undefined, { name: saved.name })
+            : L("Saved {name}.", undefined, { name: saved.name }),
+        );
     });
   const applyAssistant = () =>
     run(() => {
@@ -906,6 +1073,117 @@ function App() {
     ["library", FolderHeart, "Project library", "项目库"],
     ["scan", ScanLine, "Read a barcode", "识别条码"],
   ];
+  /**
+   * Sending the error on screen to the developer, at the person's request.
+   * The usage counts never carry error text; this is the only way it leaves,
+   * and only after they have read exactly what will be sent and pressed Send.
+   */
+  const reportView = () => {
+    if (!report || report.message !== failure) return null;
+    if (!reportOpen)
+      return (
+        <div className="error-report">
+          {reportState === "sent" ? (
+            <p role="status">
+              {L("Sent. Thank you for reporting it.", "已发送，谢谢你的反馈。")}
+            </p>
+          ) : (
+            <button
+              type="button"
+              className="link-button"
+              onClick={() => {
+                setReportOpen(true);
+                setReportState("");
+              }}
+            >
+              {L("Send this error to the developer", "把这个错误发给开发者")}
+            </button>
+          )}
+        </div>
+      );
+    const preview = errorReport({
+      ...report,
+      version: info.version,
+      platform: info.platform,
+      language,
+      comment: reportComment,
+      email: reportEmail,
+    });
+    return (
+      <form
+        className="error-report open"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void sendReport();
+        }}
+      >
+        <p>
+          {L(
+            "This is everything that will be sent. No files, table data or images are attached, and only the developer can read it.",
+            "将发送的就是下面这些内容，不附带任何文件、表格数据或图片，只有开发者能看到。",
+          )}
+        </p>
+        <pre className="error-report-preview">
+          {preview.title +
+            "\n\n" +
+            preview.text +
+            (preview.email ? "\nEmail: " + preview.email : "")}
+        </pre>
+        <label className="field">
+          <span>{L("Comment (optional)", "补充说明（可选）")}</span>
+          <textarea
+            rows={3}
+            maxLength={1500}
+            value={reportComment}
+            onChange={(e) => setReportComment(e.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span>
+            {L(
+              "Email (optional, if you would like a reply)",
+              "邮箱（可选，想收到回复时填写）",
+            )}
+          </span>
+          <input
+            type="email"
+            maxLength={254}
+            // The same shape the server accepts, so a typo is caught here
+            // rather than coming back as a failed send.
+            pattern="[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+"
+            value={reportEmail}
+            onChange={(e) => setReportEmail(e.target.value)}
+          />
+        </label>
+        {reportState === "error" && (
+          <p className="error-text" role="alert">
+            {L(
+              "Could not send. Check your connection and try again later.",
+              "发送失败。请检查网络连接，稍后再试。",
+            )}
+          </p>
+        )}
+        <div className="button-row">
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => setReportOpen(false)}
+          >
+            {L("Cancel", "取消")}
+          </button>
+          <button
+            type="submit"
+            className="primary"
+            disabled={reportState === "sending"}
+          >
+            {reportState === "sending"
+              ? L("Sending…", "正在发送…")
+              : L("Send", "发送")}
+          </button>
+        </div>
+      </form>
+    );
+  };
   return (
     <div className={navigator.maxTouchPoints > 0 ? "app-shell bm-touch" : "app-shell"}>
       <aside className="rail" inert={!!modal || !!busy}>
@@ -1243,6 +1521,8 @@ function App() {
               </button>
             </div>
           )}
+          {/* With a dialog open the same error shows there, and so does this. */}
+          {failure && !modal && reportView()}
           {tab === "scenarios" && (
             <UseCases
               language={language}
@@ -1862,6 +2142,8 @@ function App() {
                     onClick={() => {
                       setImportName("");
                       setImportText("");
+                      setImportSource(null);
+                      setImportCheck(null);
                       setModal("import");
                     }}
                   >
@@ -2680,7 +2962,9 @@ function App() {
             <div className="modal-heading">
               <h2 id="modal-title">
                 {modal === "import"
-                  ? L("Bring your data", "导入你的数据")
+                  ? importCheck
+                    ? L("Some rows have problems", "有些行有问题")
+                    : L("Bring your data", "导入你的数据")
                   : modal === "sequence"
                     ? L("Create a numbered series", "创建连续编号")
                     : modal === "assistant"
@@ -2709,12 +2993,70 @@ function App() {
                 </button>
               </div>
             )}
-            {modal === "import" && (
+            {failure && reportView()}
+            {modal === "import" && importCheck && (
+              <div className="import-problems">
+                <p className="import-problems-count" role="alert">
+                  <AlertTriangle size={17} />
+                  <span>
+                    {L(
+                      "{bad} of {total} rows have problems. Nothing has been imported yet.",
+                      undefined,
+                      { bad: importCheck.bad, total: importCheck.checked },
+                    )}
+                  </span>
+                </p>
+                <ul className="import-problem-list">
+                  {importCheck.problems.slice(0, 8).map((p, i) => (
+                    <li key={i}>
+                      <b>{L("Row {number}", undefined, { number: p.line })}</b>
+                      <span className="import-problem-column">{problemColumn(p)}</span>
+                      <span>{D(p.message)}</span>
+                    </li>
+                  ))}
+                </ul>
+                {importCheck.problems.length > 8 && (
+                  <p className="muted-note">
+                    {L("And {count} more.", undefined, {
+                      count: importCheck.problems.length - 8,
+                    })}
+                  </p>
+                )}
+                <p>
+                  <button className="link-button import-report-link" onClick={saveImportReport}>
+                    <FileText size={15} />
+                    {importSource?.kind === "xlsx"
+                      ? L("Open a copy of the workbook with a Problem column", "打开加了“问题”列的工作簿副本")
+                      : L("Open a copy of the file with a Problem column", "打开加了“问题”列的文件副本")}
+                  </button>
+                </p>
+                <p className="muted-note">
+                  {L(
+                    "Each row with a problem says what is wrong, numbered as in your spreadsheet. The copy is saved on this computer; your own file is not changed. Fix the rows there, then import the file again.",
+                    "每个有问题的行都写明了原因，行号与表格里的一致。副本存在这台电脑上，你原来的文件不会被改动。在表格里改好后，再导入一次即可。",
+                  )}
+                </p>
+                <div className="modal-footer">
+                  <button className="secondary" onClick={() => setImportCheck(null)}>
+                    {L("Back", "返回")}
+                  </button>
+                  {importCheck.rows.length > 0 && (
+                    <button className="primary" onClick={importGoodRows}>
+                      {L("Import only the {count} rows without problems", undefined, {
+                        count: importCheck.rows.length,
+                      })}
+                      <ArrowRight size={16} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+            {modal === "import" && !importCheck && (
               <>
                 <p>
                   {L(
-                    "CSV, TSV, or pasted spreadsheet data. Preview and map columns before importing.",
-                    "支持 CSV、TSV 或粘贴的表格数据。先预览、映射字段，再导入。",
+                    "Excel (.xlsx), CSV, TSV, or pasted spreadsheet data. Preview and map columns before importing.",
+                    "支持 Excel (.xlsx)、CSV、TSV 或粘贴的表格数据。先预览、映射字段，再导入。",
                   )}
                 </p>
                 <div className="button-row">
@@ -2723,7 +3065,38 @@ function App() {
                     {L("Choose file", "选择文件")}
                   </button>
                   <span className="muted-note">{importName}</span>
+                  {importSource?.kind === "text" && importSource.encoding !== "utf-8" && (
+                    <label className="encoding-field">
+                      <span>{L("Text encoding", "文字编码")}</span>
+                      <select
+                        value={importSource.encoding}
+                        onChange={(e) => {
+                          const decoded = decodeText(importSource.bytes, info.locale, e.target.value);
+                          setImportSource({ ...importSource, encoding: decoded.encoding });
+                          setImportText(decoded.text);
+                        }}
+                      >
+                        {ENCODINGS.map((enc) => (
+                          <option key={enc.id} value={enc.id}>
+                            {enc.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
                 </div>
+                {importSource?.kind === "xlsx" ? (
+                  <p className="import-book">
+                    {L(
+                      "Worksheet “{sheet}”: {count} rows. To change the data, edit the workbook and choose it again.",
+                      undefined,
+                      {
+                        sheet: (table.source as { sheetName?: string } | null)?.sheetName ?? "",
+                        count: table.rows.length,
+                      },
+                    )}
+                  </p>
+                ) : (
                 <label className="field">
                   <span>{L("Paste your data", "粘贴数据")}</span>
                   <textarea
@@ -2737,6 +3110,7 @@ function App() {
                     spellCheck={false}
                   />
                 </label>
+                )}
                 <div className="button-row">
                   <label className="check-field">
                     <input
@@ -2756,6 +3130,23 @@ function App() {
                   </label>
                 </div>
                 {table.error && <p className="error-text">{D(table.error)}</p>}
+                {headerHint && (
+                  <p className="header-hint">
+                    <span>
+                      {L(
+                        "The first row looks like column names. If it is, turn on “First row contains column names” so it is not imported as a label.",
+                        "第一行看起来像列名。如果是，请勾选“首行是列名”，以免它被当成一个标签导入。",
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      className="link-button"
+                      onClick={() => setHasHeader(true)}
+                    >
+                      {L("Turn it on", "勾选此项")}
+                    </button>
+                  </p>
+                )}
                 <div className="mapping-grid">
                   {(Object.keys(mapping) as (keyof typeof mapping)[]).map(
                     (key, i) => (
@@ -2836,14 +3227,14 @@ function App() {
                   </div>
                 )}
                 <div className="modal-footer">
-                  <span>
-                    {Math.max(0, table.rows.length - (hasHeader ? 1 : 0))}{" "}
-                    {L("data rows", "行数据")}
+                  <span role="status">
+                    {checking ||
+                      `${Math.max(0, table.rows.length - (hasHeader ? 1 : 0))} ${L("data rows", "行数据")}`}
                   </span>
                   <button
                     className="primary"
                     onClick={importRows}
-                    disabled={!importText || !!table.error}
+                    disabled={!table.rows.length || !!table.error || !!checking}
                   >
                     {L("Import rows", "导入数据")}
                     <ArrowRight size={16} />
@@ -3087,6 +3478,12 @@ function App() {
                   {L(
                     "We count three things: that the app was started, which feature was opened, and whether a barcode was made and then printed or saved, or whether that step failed.",
                     "我们只统计三件事：应用启动了；打开了哪个功能；条码有没有成功生成，并打印或保存出来，还是在这一步失败了。",
+                  )}
+                </p>
+                <p>
+                  {L(
+                    "When a step fails, the count also says why, as one word from a fixed list, for example quantity or enospc (disk full). The error message itself is never sent.",
+                    "某一步失败时，计数里还会带上原因，是固定列表里的一个词，例如 quantity（份数不对）或 enospc（磁盘已满）。错误信息本身绝不发送。",
                   )}
                 </p>
                 <p>

@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld("desktop", {
   recover: () => ipcRenderer.invoke("recover"),
   autosave: (p: unknown) => ipcRenderer.invoke("autosave", p),
   importTable: () => ipcRenderer.invoke("table:import"),
+  saveImportReport: (p: unknown) => ipcRenderer.invoke("table:report", p),
   saveFile: (p: unknown) => ipcRenderer.invoke("file:save", p),
   print: (p: unknown) => ipcRenderer.invoke("print", p),
   clipboardText: (p: unknown) => ipcRenderer.invoke("clipboard:text", p),
