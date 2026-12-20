@@ -16,6 +16,7 @@ import {
   nativeImage,
   ClipboardItem,
   shell,
+  screen,
 } from "electron";
 import { readFile, writeFile, rename, mkdir, stat } from "node:fs/promises";
 import path from "node:path";
@@ -238,6 +239,11 @@ app.whenReady().then(async () => {
     height: 960,
     minWidth: 1080,
     minHeight: 720,
+    // Automated tests open the window in the top-left corner, out of the way
+    // of whoever is working on the same screen, instead of centred over it.
+    ...(testMode
+      ? { x: screen.getPrimaryDisplay().workArea.x, y: screen.getPrimaryDisplay().workArea.y }
+      : {}),
     title: "BarcodeMate",
     backgroundColor: "#f5f7fb",
     show: false,
