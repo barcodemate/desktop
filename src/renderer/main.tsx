@@ -1155,6 +1155,16 @@ function App() {
             onChange={(e) => setReportEmail(e.target.value)}
           />
         </label>
+        {/* A comment often asks something; say before sending that, with no
+            email, it cannot be answered. A note only: sending stays allowed. */}
+        {reportComment.trim() && !reportEmail.trim() && (
+          <p className="muted-note">
+            {L(
+              "Without an email we can read your comment but can't reply to it.",
+              "不填邮箱的话，我们能看到你的说明，但没法回复你。",
+            )}
+          </p>
+        )}
         {reportState === "error" && (
           <p className="error-text" role="alert">
             {L(

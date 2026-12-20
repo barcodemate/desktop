@@ -21,6 +21,7 @@ import {
   labelDocument,
 } from "../src/core/batch";
 import { wifi, vcard, gs1 } from "../src/core/assistants";
+import { diagnostic } from "../src/i18n";
 
 test("108 format samples encode with finite physical dimensions", () => {
   for (const type of catalog) {
@@ -239,4 +240,40 @@ test("filenames are portable and cannot escape export folders", () => {
   assert.ok(!safeName("../CON").startsWith("."));
   assert.ok(!safeName("x/y\\z:thing").includes("/"));
   assert.equal(safeName("NUL"), "_NUL");
+});
+test("a barcode too large for its label says by how much and which setting to change", () => {
+  const fails = (change: (p: ReturnType<typeof newProject>) => void) => {
+    const p = newProject();
+    change(p);
+    try {
+      labelSheets(p);
+    } catch (e) {
+      return (e as Error).message;
+    }
+    assert.fail("expected the label not to fit");
+  };
+  // The default label is 63.5 × 38.1 mm and keeps 1 mm clear on each side.
+  const wide = fails((p) => (p.design.module = 1));
+  assert.match(wide, /^“.+” is [\d.]+ mm wide, but a 63\.5 mm wide label has room for 61\.5 mm\. Lower Module width to make the barcode narrower, or set a larger Label width\.$/);
+  const tall = fails((p) => (p.design.height = 60));
+  assert.match(tall, /^“.+” is [\d.]+ mm tall, but a 38\.1 mm tall label has room for 36\.1 mm\. Lower Bar height to make the barcode shorter, or set a larger Label height\.$/);
+  // Turned a quarter, the bars run up the label: Module width now sets its height.
+  const turned = fails((p) => {
+    p.design.module = 0.6;
+    p.design.rotation = 90;
+  });
+  assert.match(turned, /tall, .* Lower Module width to make the barcode shorter/);
+  // A 2D code has no Bar height to offer.
+  const square = fails((p) => {
+    p.design.type = "qrcode";
+    p.design.data = "https://example.com/" + "x".repeat(60);
+    p.design.module = 2;
+  });
+  assert.match(square, /^“.+” is [\d.]+ × [\d.]+ mm, but a 63\.5 × 38\.1 mm label has room for 61\.5 × 36\.1 mm\. Lower Module width, or choose a larger label\.$/);
+  // Every one of them is translated, numbers kept.
+  for (const message of [wide, tall, turned, square]) {
+    const zh = diagnostic("zh-Hans", message);
+    assert.notEqual(zh, message);
+    assert.ok(zh.includes("61.5") || zh.includes("36.1"), zh);
+  }
 });

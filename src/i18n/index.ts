@@ -76,8 +76,25 @@ const templates: [RegExp, string, string[]][] = [
   [/^Check digit should be (\d+)\.$/, "Check digit should be {digit}.", ["digit"]],
   [/^Module width aligned to (\d+) printer dots \(([^)]+) mm\)\.$/, "Module width aligned to {dots} printer dots ({width} mm).", ["dots", "width"]],
   [/^Row (\d+): quantity must be an integer from 1 to 10,000\.$/, "Row {number}: quantity must be an integer from 1 to 10,000.", ["number"]],
-  [/^“(.+)” is larger than the label at its actual size\. Reduce module width or height, or choose a larger label\.$/s, "“{name}” is larger than the label at its actual size. Reduce module width or height, or choose a larger label.", ["name"]],
+  ...[
+    "“{name}” is {need} mm wide, but a {label} mm wide label has room for {room} mm. Lower Module width to make the barcode narrower, or set a larger Label width.",
+    "“{name}” is {need} mm wide, but a {label} mm wide label has room for {room} mm. Lower Bar height to make the barcode narrower, or set a larger Label width.",
+    "“{name}” is {need} mm tall, but a {label} mm tall label has room for {room} mm. Lower Bar height to make the barcode shorter, or set a larger Label height.",
+    "“{name}” is {need} mm tall, but a {label} mm tall label has room for {room} mm. Lower Module width to make the barcode shorter, or set a larger Label height.",
+    "“{name}” is {width} × {height} mm, but a {labelWidth} × {labelHeight} mm label has room for {roomWidth} × {roomHeight} mm. Lower Module width and Bar height, or choose a larger label.",
+    "“{name}” is {width} × {height} mm, but a {labelWidth} × {labelHeight} mm label has room for {roomWidth} × {roomHeight} mm. Lower Module width, or choose a larger label.",
+  ].map(sized),
 ];
+/** A template whose {name} is any text and every other placeholder a number of millimetres. */
+function sized(template: string): [RegExp, string, string[]] {
+  const keys: string[] = [];
+  const pattern = template.split(/\{([A-Za-z]+)\}/).map((part, i) => {
+    if (i % 2 === 0) return part.replace(/[.*+?^$()|[\]\\]/g, "\\$&");
+    keys.push(part);
+    return part === "name" ? "(.+)" : "([\\d.]+)";
+  }).join("");
+  return [new RegExp("^" + pattern + "$", "s"), template, keys];
+}
 export function diagnostic(language: string, raw: string): string {
   // NativeError marks a print failure for the usage reason code; people need not see it.
   const text = raw.replace(/^Error invoking remote method '[^']+': (?:(?:Native)?Error: )?/, "");

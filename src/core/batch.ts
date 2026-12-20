@@ -1,5 +1,6 @@
 import Papa from "papaparse";
 import {
+  catalog,
   rowFrom,
   numberIn,
   type Row,
@@ -199,6 +200,28 @@ function fitLabel(design: Design, width: number, height: number) {
   }
   return { symbol, size, cut: true };
 }
+const mm = (n: number) => String(Math.round(n * 10) / 10);
+/**
+ * Why a barcode does not fit, in numbers, naming the setting to change. The
+ * label keeps 1 mm clear on every side. Turned a quarter, the bars run the
+ * other way, so Bar height sets the width; a 2D code has no Bar height at all.
+ */
+function tooLarge(design: Design, name: string, width: number, height: number) {
+  const { widthMm, heightMm } = encode(design);
+  const wide = widthMm > width - 2,
+    tall = heightMm > height - 2;
+  const twoD = catalog.find((t) => t.id === design.type)?.twoDimensional;
+  const turned = design.rotation % 180 !== 0;
+  const n = `“${name}”`;
+  if (wide && tall)
+    return `${n} is ${mm(widthMm)} × ${mm(heightMm)} mm, but a ${mm(width)} × ${mm(height)} mm label has room for ${mm(width - 2)} × ${mm(height - 2)} mm. ` +
+      (twoD ? "Lower Module width, or choose a larger label." : "Lower Module width and Bar height, or choose a larger label.");
+  const across = wide;
+  const field = twoD || across !== turned ? "Module width" : "Bar height";
+  return across
+    ? `${n} is ${mm(widthMm)} mm wide, but a ${mm(width)} mm wide label has room for ${mm(width - 2)} mm. Lower ${field} to make the barcode narrower, or set a larger Label width.`
+    : `${n} is ${mm(heightMm)} mm tall, but a ${mm(height)} mm tall label has room for ${mm(height - 2)} mm. Lower ${field} to make the barcode shorter, or set a larger Label height.`;
+}
 export function labelPages(p: Project) {
   return labelSheets(p).pages;
 }
@@ -233,7 +256,19 @@ export function labelSheets(p: Project) {
     );
     if (!fitted)
       throw Error(
-        `“${row.name || row.data.slice(0, 30)}” is larger than the label at its actual size. Reduce module width or height, or choose a larger label.`,
+        tooLarge(
+          {
+            ...p.design,
+            data: row.data,
+            name: row.name,
+            type: row.type || p.design.type,
+            captionAbove: "",
+            captionBelow: "",
+          },
+          row.name || row.data.slice(0, 30),
+          l.width,
+          l.height,
+        ),
       );
     const { symbol, size, cut } = fitted;
     const state = cut ? "cut" : size < p.design.textSize ? "smaller" : "";

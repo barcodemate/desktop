@@ -80,6 +80,13 @@ test("an import hints at the header option, and a failed step sends an error rep
     await expect(preview).not.toContainText("00009999");
     await page.getByLabel("Comment (optional)", { exact: true }).fill("Too many rows");
     await expect(preview).toContainText("Too many rows");
+    // A comment with no email: say it cannot be answered, without blocking.
+    const note = page.getByText("Without an email we can read your comment but can't reply to it.");
+    await expect(note).toBeVisible();
+    await page.getByLabel("Email (optional, if you would like a reply)").fill("a@example.com");
+    await expect(note).toBeHidden();
+    await page.getByLabel("Email (optional, if you would like a reply)").fill("");
+    await expect(note).toBeVisible();
     await mkdir("test-results/screenshots", { recursive: true });
     await page.screenshot({ path: "test-results/screenshots/error-report.png" });
     await page.getByRole("button", { name: "Send", exact: true }).click();
