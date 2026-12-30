@@ -20,10 +20,10 @@ export interface DesktopAPI {
     nodeIntegration: boolean;
   };
   usage: {
-    state(): Promise<{ decided: boolean; enabled: boolean }>;
-    accept(): Promise<{ decided: boolean; enabled: boolean }>;
+    state(): Promise<{ decided: boolean; enabled: boolean; install: string }>;
+    accept(): Promise<{ decided: boolean; enabled: boolean; install: string }>;
     track(event: string, type: string): Promise<boolean>;
-    sent(): Promise<{ at: string; event: string; type: string }[]>;
+    sent(): Promise<{ at: string; event: string; type: string; install?: string }[]>;
     forget(): Promise<void>;
   };
   updates: {

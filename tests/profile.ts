@@ -7,4 +7,4 @@ import path from "node:path";
  * that has already agreed. Test builds send nothing either way.
  */
 export const settled = (userData: string) =>
-  writeFile(path.join(userData, "usage.json"), JSON.stringify({ enabled: true, log: [] }));
+  writeFile(path.join(userData, "usage.json"), JSON.stringify({ enabled: true, notice: 2, install: "00000000-0000-4000-8000-000000000000", log: [] }));

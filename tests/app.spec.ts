@@ -15,7 +15,7 @@ test.beforeEach(async () => {
   // Every other test starts from a profile that has already answered the
   // first-run question, so the dialog does not stand in front of the app.
   if (!test.info().title.includes("usage notice"))
-    await writeFile(path.join(temp, "usage.json"), JSON.stringify({ enabled: true, log: [] }));
+    await writeFile(path.join(temp, "usage.json"), JSON.stringify({ enabled: true, notice: 2, install: "00000000-0000-4000-8000-000000000000", log: [] }));
   app = await electron.launch({
     ...(process.env.BARCODEMATE_EXECUTABLE
       ? { executablePath: process.env.BARCODEMATE_EXECUTABLE, args: [] }
@@ -326,7 +326,8 @@ test("the usage notice comes before the app, and the record is readable in the a
   // Agreement is remembered, so the notice is not shown again. Test builds
   // have no network, so nothing was sent and the record stays empty.
   const settings = async () => JSON.parse(await readFile(path.join(temp, "usage.json"), "utf8"));
-  expect(await settings()).toEqual({ enabled: true, log: [] });
+  const saved = await settings();
+  expect(saved).toEqual({ enabled: true, notice: 2, install: expect.stringMatching(/^[0-9a-f-]{36}$/), log: [] });
 
   // The About panel says counting is on, with no switch, and offers the record.
   await page.getByTitle("About BarcodeMate").click();
@@ -335,6 +336,8 @@ test("the usage notice comes before the app, and the record is readable in the a
   await page.getByRole("button", { name: "See exactly what was sent" }).click();
   await expect(page.getByRole("heading", { name: "What this app has sent" })).toBeVisible();
   await expect(page.getByText("Nothing has been sent.")).toBeVisible();
+  // The number is there to be read, and it is the one that would be sent.
+  await expect(page.locator(".usage-install code")).toHaveText(saved.install);
   await page.locator(".modal-actions").getByRole("button", { name: "Back" }).click();
 });
 test("edits made while the app is still starting are kept", async () => {

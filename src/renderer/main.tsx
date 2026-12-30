@@ -219,7 +219,8 @@ function App() {
   const [project, setProject] = useState(() => freshProject(initialLanguage())),
     [tab, setTab] = useState<Tab>("design"),
     [modal, setModal] = useState<Modal>(null),
-    [usageLog, setUsageLog] = useState<{ at: string; event: string; type: string }[]>([]),
+    [usageLog, setUsageLog] = useState<{ at: string; event: string; type: string; install?: string }[]>([]),
+    [install, setInstall] = useState(""),
     [language, setLanguage] = useState(initialLanguage),
     [theme, setTheme] = useState(localStorage.getItem("theme") || "light");
   const [toast, setToast] = useState(""),
@@ -3498,8 +3499,8 @@ function App() {
                 </p>
                 <p>
                   {L(
-                    "What your barcodes contain is not our business and is never sent. Each message is two short words, for example app_print and pdf. No barcode content, names, file paths or error text, and no account, device or session identifier.",
-                    "你的条码里写了什么与我们无关，也绝不会发送。每条消息只有两个短词，例如 app_print 和 pdf。不含条码内容、名称、文件路径或错误信息，也没有任何账号、设备或会话标识。",
+                    "What your barcodes contain is not our business and is never sent. Each message is an event and a value, for example app_print and pdf, plus a random number this installation made up for itself. The number only tells installations apart, so we can see how many are in use and which features they use. No barcode content, names, file paths or error text, and no account or device identifier.",
+                    "你的条码里写了什么与我们无关，也绝不会发送。每条消息是一个事件加一个取值，例如 app_print 和 pdf，再带一个这份安装自己生成的随机编号。编号只用来区分不同的安装，让我们知道有多少份在使用、用了哪些功能。不含条码内容、名称、文件路径或错误信息，也不含账号和设备编号。",
                   )}
                 </p>
                 <p className="muted-note">
@@ -3533,6 +3534,11 @@ function App() {
                     "以下是本机发送过的每一条消息的完整记录，与实际发送的内容一字不差。",
                   )}
                 </p>
+                {install && (
+                  <p className="usage-install">
+                    {L("Random number of this installation", "本次安装的随机编号")}: <code>{install}</code>
+                  </p>
+                )}
                 {usageLog.length === 0 ? (
                   <p className="muted-note">{L("Nothing has been sent.", "尚未发送过任何数据。")}</p>
                 ) : (
@@ -3540,7 +3546,7 @@ function App() {
                     {usageLog.slice().reverse().map((row, i) => (
                       <li key={i}>
                         <time>{row.at.replace("T", " ").slice(0, 19)}</time>
-                        <code>{JSON.stringify({ event: row.event, type: row.type })}</code>
+                        <code>{JSON.stringify({ event: row.event, type: row.type, install: row.install })}</code>
                       </li>
                     ))}
                   </ul>
@@ -3587,6 +3593,7 @@ function App() {
                     className="link-button"
                     onClick={async () => {
                       setUsageLog(await window.desktop.usage.sent());
+                      setInstall((await window.desktop.usage.state()).install);
                       setModal("usage");
                     }}
                   >

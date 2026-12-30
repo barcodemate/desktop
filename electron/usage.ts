@@ -7,10 +7,15 @@
  * anyone uses it, and which parts.
  *
  * What can be sent is fixed here rather than decided by whatever calls
- * track(): an event name and one value from a closed list, two short strings,
- * nothing else. Barcode content, names, file paths, imported rows, error text,
- * identifiers and timing never enter a payload, because there is no field
- * they could travel in.
+ * track(): an event name, one value from a closed list, and the number of this
+ * installation. Barcode content, names, file paths, imported rows, error text,
+ * account or device identifiers and timing never enter a payload, because
+ * there is no field they could travel in.
+ *
+ * The installation number is a random UUID made here when the notice is agreed
+ * to. It is not read from, or derived from, the machine: deleting usage.json
+ * makes the next one unrelated to it. It exists to tell installations apart,
+ * so that one person starting the app fifty times is not taken for fifty.
  *
  * Every accepted payload is also appended to a local log the person can read
  * in the app, so the claim above is checkable rather than merely stated.
@@ -24,6 +29,7 @@
  * was (a full disk, a quantity that is not a number) without the error text.
  */
 
+import { randomUUID } from "node:crypto";
 import { REASONS, STEPS as STEP_NAMES } from "../src/core/failure";
 
 export const ENDPOINT = "https://barcodemate.com/api/usage";
@@ -39,6 +45,14 @@ export const EVENTS = [
   "app_fail_reason",
 ] as const;
 export type UsageEvent = (typeof EVENTS)[number];
+
+/**
+ * Which text of the notice was agreed to. The first one said nothing beyond two
+ * words was sent, so agreeing to it does not cover the installation number:
+ * raising this shows the notice once more.
+ */
+export const NOTICE = 2;
+const INSTALL = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+$/;
 const SOURCES = new Set(["csv", "xlsx", "paste", "library"]);
@@ -69,8 +83,9 @@ export function allowed(event: string, type: string, formats: ReadonlySet<string
   }
 }
 
-export interface Sent { at: string; event: string; type: string }
-export interface State { decided: boolean; enabled: boolean }
+/** One message as it was sent. Those from before version 0.7 carried no installation number. */
+export interface Sent { at: string; event: string; type: string; install?: string }
+export interface State { decided: boolean; enabled: boolean; install: string }
 
 type Store = {
   read(name: string): Promise<any>;
@@ -78,7 +93,7 @@ type Store = {
 };
 
 export class Usage {
-  private state: State = { decided: false, enabled: false };
+  private state: State = { decided: false, enabled: false, install: "" };
   private log: Sent[] = [];
   private loading?: Promise<void>;
   constructor(
@@ -101,10 +116,13 @@ export class Usage {
       const saved = await this.store.read("usage.json");
       // Only an agreement counts as an answer. A "no" saved by a version that
       // still offered one is treated as unanswered, so the notice is shown again.
-      if (saved?.enabled === true) this.state = { decided: true, enabled: true };
+      // So is agreement to an earlier text.
+      const install = typeof saved?.install === "string" && INSTALL.test(saved.install) ? saved.install : "";
+      if (saved?.enabled === true && saved?.notice === NOTICE && install) this.state = { decided: true, enabled: true, install };
       if (Array.isArray(saved?.log)) {
         this.log = saved.log
           .filter((row: any) => typeof row?.at === "string" && typeof row?.event === "string" && typeof row?.type === "string")
+          .map(({ at, event, type, install }: any) => ({ at, event, type, ...(typeof install === "string" ? { install } : {}) }))
           .slice(-200);
       }
     } catch {
@@ -113,7 +131,7 @@ export class Usage {
   }
   private persist() {
     return this.store
-      .write("usage.json", JSON.stringify({ enabled: this.state.enabled, log: this.log.slice(-200) }))
+      .write("usage.json", JSON.stringify({ enabled: this.state.enabled, notice: NOTICE, install: this.state.install, log: this.log.slice(-200) }))
       .catch(() => {});
   }
 
@@ -124,7 +142,7 @@ export class Usage {
   /** Records that the person read the notice and agreed to it. */
   async accept(): Promise<State> {
     await this.load();
-    this.state = { decided: true, enabled: true };
+    this.state = { decided: true, enabled: true, install: this.state.install || randomUUID() };
     await this.persist();
     return { ...this.state };
   }
@@ -144,7 +162,8 @@ export class Usage {
     await this.load();
     if (!this.state.enabled) return false;
     if (!allowed(event, type, this.formats)) return false;
-    const body = JSON.stringify({ event, type });
+    const { install } = this.state;
+    const body = JSON.stringify({ event, type, install });
     if (body.length > 256) return false;
     try {
       await this.send(body);
@@ -153,14 +172,14 @@ export class Usage {
       // a queue would send later what the local record says was never sent.
       return false;
     }
-    this.log.push({ at: this.now().toISOString(), event, type });
+    this.log.push({ at: this.now().toISOString(), event, type, install });
     this.log = this.log.slice(-200);
     void this.persist();
     return true;
   }
 }
 
-/** The one request this module makes. No cookies, no referrer, no identifiers. */
+/** The one request this module makes. No cookies and no referrer. */
 export async function post(body: string): Promise<void> {
   const response = await fetch(ENDPOINT, {
     method: "POST",
